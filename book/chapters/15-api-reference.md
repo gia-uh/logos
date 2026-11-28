@@ -1020,7 +1020,7 @@ Require a legal named run from an initial state to an unsafe state.
 
 ## Finite-trace temporal logic
 
-[Checked request and acknowledgement protocol](bounded-response.html).
+[Checked request and acknowledgement protocol](will-the-request-be-acknowledged.html).
 
 ### logos.domains.temporal.Formula
 

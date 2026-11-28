@@ -277,7 +277,7 @@ def render():
     _, node = resolve(module, name)
     lines.extend(render_entry(module, name, node))
     lines.append("## Finite-trace temporal logic\n\n"
-                 "[Checked request and acknowledgement protocol](bounded-response.html).\n\n")
+                 "[Checked request and acknowledgement protocol](will-the-request-be-acknowledged.html).\n\n")
     module = "logos.domains.temporal"
     for name in ("Formula", "Trace", "TemporalCounterexample", "TemporalModel"):
         _, node = resolve(module, name)
