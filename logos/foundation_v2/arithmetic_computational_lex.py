@@ -17,6 +17,16 @@ cases (``Digit.compareEqBits``), and boolean comparison transitivity takes the
 eight triples ``Order.bit.compareChain``. ``Order.bitsCompareChain`` then
 composes the three bit chains twice through ``Order.lexChain``.
 
+``Positive.compareEqStep`` states the exact one-step equation
+``compare p q = lex (Magnitude.compare (high p) (high q))
+(Digit.compare (low p) (low q))`` with ``q`` generic; the folded induction
+returns it by conversion. ``Magnitude.compareChainZero`` and
+``Magnitude.compareChainPositive`` lift the high part across the zero/positive
+shapes in four leaves each, and the second takes the positive chain as its
+only hypothesis. They are the pieces of the positive rung, but the artifact
+that also carries the digit proof exceeds 250,000 work units, so that rung is
+not registered.
+
 Measured with the frozen checker (SHA-256 ``9a6f0cd7…``): every theorem here
 replays under ``--strict`` with an empty assumption list, and the whole
 ``Digit.compareChain`` dependency artifact stays under 250,000 work units.
@@ -24,7 +34,9 @@ Nothing is wired into ``_logic_order_declarations``.
 """
 
 from .arithmetic import _app, _arrow, _definition, _global, _inductive, _lambda, _pi, _theorem
-from .arithmetic_compact import _DIGIT, _POSITIVE, _digit
+from .arithmetic_compact import (
+    _DIGIT, _MAGNITUDE, _POSITIVE, _digit, _positive_induct, _positive_literal,
+)
 from .arithmetic_induction import _eq, _refl, _transport
 from .arithmetic_order import _CMP, _EQ, _GT, _LT
 
@@ -150,6 +162,28 @@ def _digit_compare(a, b):
 
 def _more(low, high):
     return _app("Positive.more", low, high)
+
+
+def _magnitude_compare(a, b):
+    return _app("Magnitude.compare", a, b)
+
+
+def _magnitude_literal(value):
+    from .arithmetic_compact import _magnitude_literal as literal
+
+    return literal(value)
+
+
+def _positive(value):
+    return _app("Magnitude.positive", value)
+
+
+def _high(p):
+    return _app("Positive.high", p)
+
+
+def _low(p):
+    return _app("Positive.low", p)
 
 
 def _more_more_chain():
@@ -409,6 +443,136 @@ def _digit_chain():
     )
 
 
+
+
+def _positive_step_equation():
+    """The one-step comparison equation, with the second argument generic."""
+
+    def claim(p, q):
+        return _eq(_CMP, _compare(p, q), _lex(_magnitude_compare(_high(p), _high(q)),
+                                              _digit_compare(_low(p), _low(q))))
+
+    def last_case(d):
+        return _lambda(_POSITIVE, lambda q: _refl(_CMP, _lex(
+            _magnitude_compare(_high(_positive_literal(d)), _high(q)),
+            _digit_compare(_low(_positive_literal(d)), _low(q)))))
+
+    def more(la, ha, ih):
+        return _lambda(_POSITIVE, lambda q: _refl(_CMP, _lex(
+            _magnitude_compare(_high(_more(la, ha)), _high(q)),
+            _digit_compare(_low(_more(la, ha)), _low(q)))))
+
+    motive = lambda p: _pi(_POSITIVE, lambda q: claim(p, q))
+    return _theorem(
+        "Positive.compareEqStep",
+        _pi(_POSITIVE, motive),
+        _lambda(_POSITIVE, lambda p: _positive_induct(
+            motive, [last_case(d) for d in range(1, 8)], more, p)),
+    )
+
+
+def _high_chain_zero():
+    """chain (mag 0 y) (mag y z) (mag 0 z): four magnitude shapes."""
+
+    def claim(y, z):
+        return _chain(_magnitude_compare(_magnitude_literal(0), y), _magnitude_compare(y, z),
+                      _magnitude_compare(_magnitude_literal(0), z))
+
+    def zero_leaf(y_term, y_shape):
+        return _name(_EQ, _EQ, _EQ) if y_shape == "zero" else _name(_LT, _GT, _EQ)
+
+    def pos_leaf(y_term, y_shape, pz):
+        if y_shape == "zero":
+            return _name(_EQ, _LT, _LT)
+        middle = _magnitude_compare(y_term, _positive(pz))
+        return _app(
+            "Order.comparison.rec0",
+            _lambda(_CMP, lambda value: _chain(
+                _magnitude_compare(_magnitude_literal(0), y_term), value,
+                _magnitude_compare(_magnitude_literal(0), _positive(pz)))),
+            _name(_LT, _LT, _LT), _name(_LT, _EQ, _LT), _name(_LT, _GT, _LT), middle,
+        )
+
+    def y_method(y_term, y_shape):
+        def build(zvar):
+            return _app(
+                "Magnitude.rec0",
+                _lambda(_MAGNITUDE, lambda z: claim(y_term, z)),
+                zero_leaf(y_term, y_shape),
+                _lambda(_POSITIVE, lambda pz: pos_leaf(y_term, y_shape, pz)), zvar,
+            )
+        return _lambda(_MAGNITUDE, build)
+
+    motive = lambda y: _pi(_MAGNITUDE, lambda z: claim(y, z))
+    return _theorem(
+        "Magnitude.compareChainZero",
+        _pi(_MAGNITUDE, motive),
+        _lambda(_MAGNITUDE, lambda y: _app(
+            "Magnitude.rec0", _lambda(_MAGNITUDE, motive),
+            y_method(_magnitude_literal(0), "zero"),
+            _lambda(_POSITIVE, lambda py: y_method(_positive(py), "pos")), y)),
+    )
+
+
+def _high_chain_positive():
+    """chain (mag (pos x) y) (mag y z) (mag (pos x) z), given the positive chain."""
+
+    def claim(x, y, z):
+        return _chain(_magnitude_compare(_positive(x), y), _magnitude_compare(y, z),
+                      _magnitude_compare(_positive(x), z))
+
+    def hyp_type(x):
+        return _pi(_POSITIVE, lambda py: _pi(_POSITIVE, lambda pz:
+            _chain(_compare(x, py), _compare(py, pz), _compare(x, pz))))
+
+    def z_elim(x, y_term, y_shape, y_pos, zvar, h):
+        def zero_leaf():
+            if y_shape == "zero":
+                return _name(_GT, _EQ, _GT)
+            return _app(
+                "Order.comparison.rec0",
+                _lambda(_CMP, lambda value: _chain(
+                    value, _magnitude_compare(y_term, _magnitude_literal(0)),
+                    _magnitude_compare(_positive(x), _magnitude_literal(0)))),
+                _name(_LT, _GT, _GT), _name(_EQ, _GT, _GT), _name(_GT, _GT, _GT),
+                _magnitude_compare(_positive(x), y_term),
+            )
+
+        def pos_leaf(pz):
+            if y_shape == "zero":
+                return _app(
+                    "Order.comparison.rec0",
+                    _lambda(_CMP, lambda value: _chain(
+                        _magnitude_compare(_positive(x), _magnitude_literal(0)),
+                        _magnitude_compare(_magnitude_literal(0), _positive(pz)), value)),
+                    _name(_GT, _LT, _LT), _name(_GT, _LT, _EQ), _name(_GT, _LT, _GT),
+                    _magnitude_compare(_positive(x), _positive(pz)),
+                )
+            return _app(_app(h, y_pos), pz)
+
+        return _app(
+            "Magnitude.rec0",
+            _lambda(_MAGNITUDE, lambda z: claim(x, y_term, z)),
+            zero_leaf(), _lambda(_POSITIVE, pos_leaf), zvar,
+        )
+
+    def y_method(x, y_term, y_shape, y_pos):
+        def build(zvar):
+            return _lambda(hyp_type(x), lambda h: z_elim(x, y_term, y_shape, y_pos, zvar, h))
+        return _lambda(_MAGNITUDE, build)
+
+    return _theorem(
+        "Magnitude.compareChainPositive",
+        _pi(_POSITIVE, lambda x: _pi(_MAGNITUDE, lambda y: _pi(_MAGNITUDE, lambda z:
+            _arrow(hyp_type(x), claim(x, y, z))))),
+        _lambda(_POSITIVE, lambda x: _lambda(_MAGNITUDE, lambda y: _lambda(_MAGNITUDE, lambda z:
+            _lambda(hyp_type(x), lambda h: _app(_app(_app("Magnitude.rec0",
+                _lambda(_MAGNITUDE, lambda yy: _pi(_MAGNITUDE, lambda zz: _arrow(hyp_type(x), claim(x, yy, zz)))),
+                y_method(x, _magnitude_literal(0), "zero", None),
+                _lambda(_POSITIVE, lambda py: y_method(x, _positive(py), "pos", py)), y), z), h))))),
+    )
+
+
 def _declarations():
     return [
         _chain_inductive(),
@@ -425,4 +589,7 @@ def _declarations():
         _chain_congruence(),
         _digit_compare_eq_bits(),
         _digit_chain(),
+        _positive_step_equation(),
+        _high_chain_zero(),
+        _high_chain_positive(),
     ]

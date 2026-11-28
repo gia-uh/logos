@@ -22,6 +22,9 @@ _TARGETS = (
     "Order.bitsCompareChain",
     "Digit.compareEqBits",
     "Digit.compareChain",
+    "Positive.compareEqStep",
+    "Magnitude.compareChainZero",
+    "Magnitude.compareChainPositive",
 )
 
 
