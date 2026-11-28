@@ -619,3 +619,31 @@ def test_compact_comparator_returns_equal_on_signed_diagonal(tmp_path):
     )
     assert declarations[-1]["type"] == _pi(_INT, lambda a: _eq(_CMP, _EQ, _app("Int.compare", a, a)))
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("digit", range(8))
+def test_compact_low_addition_tracks_successor(tmp_path, digit):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), [f"Magnitude.addLowSucc{digit}"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_compact_addition_agrees_with_successor_at_one(tmp_path):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(),
+        ["Positive.addOneLeft"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_computational_strict_inequality(tmp_path):
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _logic_order_declarations(), ["lt_neq"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])

@@ -301,8 +301,10 @@ def _lt_decidable():
 
 
 def _logic_order_declarations():
-    """Require logic.False with elim.0 and logic.Or.0.0 from the shared Prelude."""
-    return [*_lt_dne(), *_lt_decidable(), *_irreflexivity()]
+    """Require the shared Prelude’s False, Or and Eq families and eliminators."""
+    from .arithmetic_order_soundness import _strict_inequality_declarations
+
+    return [*_lt_dne(), *_lt_decidable(), *_irreflexivity(), *_strict_inequality_declarations()]
 
 
 def _lex_not_lt():

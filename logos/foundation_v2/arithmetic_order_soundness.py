@@ -56,3 +56,29 @@ def _comparison_equations():
         _self_comparison(_MAGNITUDE, "Magnitude", _magnitude_self),
         _self_comparison(_INT, "Int", _int_self),
     ]
+
+
+def _strict_inequality_declarations():
+    from .arithmetic_order import _FALSE, _int_lt
+
+    def not_equal(a, b):
+        return _pi(_eq(_INT, a, b), lambda _: _FALSE)
+
+    def claim(a, b):
+        return _pi(_int_lt(a, b), lambda _: not_equal(a, b))
+
+    def proof(a, b):
+        return _lambda(_int_lt(a, b), lambda before: _lambda(
+            _eq(_INT, a, b), lambda same: _app(
+                _transport(
+                    _INT, a, b, same, lambda x: _pi(_int_lt(a, x), lambda _: _FALSE),
+                    _app("lt_irrefl", a),
+                ),
+                before,
+            ),
+        ))
+
+    return [_theorem(
+        "lt_neq", _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b))),
+        _lambda(_INT, lambda a: _lambda(_INT, lambda b: proof(a, b))),
+    )]
