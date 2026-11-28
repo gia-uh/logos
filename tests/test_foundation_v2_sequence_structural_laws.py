@@ -2,24 +2,37 @@
 
 import pytest
 
-from logos.foundation_v2.arithmetic import _app, _arithmetic_declarations, _required_declarations, _theorem
+from logos.foundation_v2.arithmetic import (
+    _app, _arithmetic_declarations, _arrow, _definition, _lambda, _required_declarations, _theorem, _universe,
+)
 from logos.foundation_v2.arithmetic_compact import _INT, _int_literal, _magnitude_literal
 from logos.foundation_v2.arithmetic_induction import _eq
 from logos.foundation_v2.arithmetic_step import _step_declarations
+from logos.foundation_v2.arithmetic_order import _order_declarations
 from logos.foundation_v2.sequence import _seq_literal, _sequence_declarations, _sequence_step_declarations
 from logos.foundation_v2.sequence_structural_laws import _sequence_structural_law_declarations
 from tests.test_foundation_v2_math import _logic_fixture, _replay
 
 
 def _declarations():
+    logic = _logic_fixture()
+    for family in logic:
+        if family["id"] == "logic.And.0.0":
+            family["eliminators"] = [{"id": "logic.And.0.0.elim.0", "sort": 0}]
+    universe = _universe()
+    logic.append(_definition(
+        "logic.Implies.0.0", _arrow(universe, _arrow(universe, universe)),
+        _lambda(universe, lambda a: _lambda(universe, lambda b: _arrow(a, b))),
+    ))
     return (
-        _logic_fixture() + _arithmetic_declarations() + _step_declarations() + _sequence_declarations()
+        logic + _arithmetic_declarations() + _step_declarations() + _order_declarations() + _sequence_declarations()
         + _sequence_step_declarations() + _sequence_structural_law_declarations()
     )
 
 
 @pytest.mark.parametrize("law", [
     "Seq.concatMagnitudeLength", "Seq.concatNthAdvance", "Seq.takeDrop", "Seq.dropNthAdvance",
+    "Seq.concatLeftAtZero",
 ])
 def test_structural_sequence_law(tmp_path, law):
     *dependencies, target = _required_declarations(_declarations(), (law,))

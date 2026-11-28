@@ -1,8 +1,9 @@
 """Structural equations for the canonical compact-integer sequences."""
 
 from .arithmetic import _app, _global, _lambda, _pi, _theorem
-from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE, _curried_definition, _positive
+from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE, _curried_definition, _int_literal, _positive
 from .arithmetic_induction import _eq, _refl, _transport
+from .arithmetic_order import _absurd, _int_le, _int_lt
 from .sequence import _SEQ, _seq_rec
 
 
@@ -144,6 +145,43 @@ def _drop_nth_advance():
     return _theorem("Seq.dropNthAdvance", bind(_pi, claim), bind(_lambda, proof))
 
 
+def _concat_left_at_zero():
+    zero = _int_literal(0)
+    nil = _global("Seq.nil")
+    nonnegative = _int_le(zero, zero)
+
+    def bounded(xs):
+        return _int_lt(zero, _app("Seq.len", xs))
+
+    def bounds(xs):
+        return _app("logic.And.0.0", nonnegative, bounded(xs))
+
+    def equation(xs, ys):
+        return _eq(_INT, _app("Seq.nth", _app("Seq.concat", xs, ys), zero), _app("Seq.nth", xs, zero))
+
+    def claim(xs, ys):
+        return _app("logic.Implies.0.0", bounds(xs), equation(xs, ys))
+
+    def proof(xs, ys):
+        def empty(hypotheses):
+            bound = _app(
+                "logic.And.0.0.elim.0", nonnegative, bounded(nil),
+                _lambda(bounds(nil), lambda _: bounded(nil)),
+                _lambda(nonnegative, lambda _: _lambda(bounded(nil), lambda h: h)), hypotheses,
+            )
+            return _absurd(equation(nil, ys), bound)
+
+        def step(head, tail, _):
+            return _lambda(bounds(_app("Seq.cons", head, tail)), lambda _: _refl(_INT, head))
+
+        return _sequence_induction(xs, lambda prefix: claim(prefix, ys), _lambda(bounds(nil), empty), step)
+
+    return _theorem(
+        "Seq.concatLeftAtZero", _pi(_SEQ, lambda xs: _pi(_SEQ, lambda ys: claim(xs, ys))),
+        _lambda(_SEQ, lambda xs: _lambda(_SEQ, lambda ys: proof(xs, ys))),
+    )
+
+
 def _sequence_structural_law_declarations():
     """Append after the canonical sequence declarations and their step equations."""
     return [
@@ -152,4 +190,5 @@ def _sequence_structural_law_declarations():
         _concat_nth_advance(),
         _take_drop(),
         _drop_nth_advance(),
+        _concat_left_at_zero(),
     ]
