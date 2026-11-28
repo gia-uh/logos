@@ -24,18 +24,18 @@ def example(xs):
 """
 
 
-def outer(variables, index, first, limit):
+def outer(variables, index, first, limit, active_indices):
     return (first == 0) & (limit == length(variables["xs"])) & (0 <= index) & (index <= limit)
 
 
-def inner(variables, index, first, limit):
+def inner(variables, index, first, limit, active_indices):
     i = variables["i"]
     return (first == 0) & (limit == i) & (0 <= index) & (index <= limit) & (
         i < length(variables["xs"])
     )
 
 
-def variant(variables, index, first, limit):
+def variant(variables, index, first, limit, active_indices):
     return limit - index
 
 

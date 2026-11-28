@@ -121,8 +121,8 @@ def _lower_integer_source(path, entry, requires, ensures, loops):
         ghosts.append(ProgramVariable(ghost_name, int, Var(ghost_name, int)))
         first = integer_local(f"_logos_start_{index}")
         limit = integer_local(f"_logos_stop_{index}")
-        invariant = normalize_order(loop_specs[index].invariant({**variables}, target, first, limit))
-        variant = loop_specs[index].variant({**variables}, target, first, limit)
+        invariant = normalize_order(loop_specs[index].invariant({**variables}, target, first, limit, active_indices))
+        variant = loop_specs[index].variant({**variables}, target, first, limit, active_indices)
         body = sequence(statement.body, (*active_indices, target.name))
         step = Assign(target.name, target + 1)
         return (

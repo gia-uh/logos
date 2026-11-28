@@ -406,6 +406,7 @@ def _constraint(expr: Expr) -> _Constraint | None:
 
 def farkas(goal: Expr, facts: list[tuple[str, Expr]]) -> dict[str, Fraction] | None:
     constraints = []
+    goal_label = object()
     for name, expression in facts:
         base = _constraint(expression)
         if base is None:
@@ -421,7 +422,7 @@ def farkas(goal: Expr, facts: list[tuple[str, Expr]]) -> dict[str, Fraction] | N
         base = _constraint(negated)
         if base is None:
             return None
-        constraints.append(base)
+        constraints.append(base.scaled(Fraction(1), goal_label))
     elif not isinstance(goal, Lit) or goal.value is not False:
         return None
     atoms = sorted({key for constraint in constraints for key in constraint.coeffs})
@@ -451,10 +452,11 @@ def farkas(goal: Expr, facts: list[tuple[str, Expr]]) -> dict[str, Fraction] | N
         else:
             contradiction = constraint.constant > 0
         if contradiction:
-            labels = {name: value for name, value in constraint.labels.items() if value != 0}
+            goal_weight = constraint.labels.get(goal_label, Fraction(1))
+            labels = {name: value / goal_weight for name, value in constraint.labels.items()
+                      if name is not goal_label and value != 0}
             if _certificate_valid(goal, facts, labels):
                 return labels
-            return None
     return None
 
 

@@ -32,7 +32,7 @@ class _SourceBinding:
     entry: str
     functions: tuple[_FunctionSource, ...]
 
-    def canonical(self):
+    def _canonical(self):
         return tuple(
             (fn.qualified_name, ast.dump(fn.node), fn.calls) for fn in self.functions
         )

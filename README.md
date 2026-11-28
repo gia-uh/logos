@@ -38,6 +38,8 @@ python -m logos book --serve   # serve it on localhost, for search and links
 
 From Python, `import logos.book` exposes `logos.book.pdf()`, `logos.book.site()` and `logos.book.index()`.
 
+See [Prove a Python pair count](docs/pair-counting.md) for source-bound proofs of nested-range enumeration.
+
 ## Describe a puzzle and solve it
 
 On an island, every inhabitant is either a knight who tells the truth or a knave who lies. A tells B, “We are both knaves.” This complete Python example asks the domain to discover their roles and export its proof:

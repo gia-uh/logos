@@ -34,8 +34,8 @@ def test_mutation_to_a_transitive_helper_changes_the_binding(tmp_path):
     path.write_text(text.replace("across += len(left) - i", "across += 1"))
     second = _read_binding(path, "savings_merge")
     assert first.digest != second.digest
-    assert first.canonical()[:-1] == second.canonical()[:-1]
-    assert first.canonical()[-1] != second.canonical()[-1]
+    assert first._canonical()[:-1] == second._canonical()[:-1]
+    assert first._canonical()[-1] != second._canonical()[-1]
 
 
 @pytest.mark.parametrize(
