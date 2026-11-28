@@ -127,6 +127,12 @@ class App(Expr):
     args: list[Expr]
     symbol: Any = None
 
+@dataclass(eq=False)
+class _StructuredTerm(Expr):
+    op: str
+    args: tuple[Expr, ...]
+
+
 # Case expression (used by @logos.define bodies)
 @dataclass(eq=False)
 class CaseExpr(Expr):

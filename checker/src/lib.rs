@@ -313,6 +313,12 @@ fn check_recursor_step(step: &Proposition, id: &str, fixed_count: usize) -> Resu
                 }
                 Ok(())
             }
+            Value { args, .. } => {
+                for arg in args {
+                    walk(arg, depth, id, fixed_count)?;
+                }
+                Ok(())
+            }
             Bound { .. } | Symbol { .. } | Int { .. } | False => Ok(()),
             Add { left, right }
             | Sub { left, right }
@@ -527,6 +533,9 @@ fn visit_program<'a>(
     state.insert(program.id.as_str(), 1);
     for site in &program.calls {
         if site.callee == program.id {
+            if program.measure.is_some() {
+                continue;
+            }
             return Err(format!(
                 "program {:?} calls itself; recursive functions are not supported",
                 program.id
@@ -871,7 +880,11 @@ impl<'a> Checker<'a> {
                 program.function
             ));
         }
-        let callees = self.callee_info.clone();
+        let mut callees = self.callee_info.clone();
+        if let Some(measure) = &program.measure {
+            self.sort(measure, &[])?.expect(Sort::Int)?;
+            callees.insert(program.id.clone(), program.callee_info());
+        }
         let mut sorts = std::collections::BTreeMap::new();
         let mut seen = std::collections::HashSet::new();
         for id in program.variables() {
@@ -938,7 +951,13 @@ impl<'a> Checker<'a> {
                         check_statements(checker, program, callees, path, body)?;
                     }
                     Statement::Return { value } => {
-                        checker.sort(value, &[])?.expect(Sort::Int)?;
+                        let expected = checker.sort(
+                            &Proposition::Symbol {
+                                id: program.result.clone(),
+                            },
+                            &[],
+                        )?;
+                        checker.sort(value, &[])?.expect(expected)?;
                     }
                     Statement::Call { target, args, call } => {
                         let site = program
@@ -949,9 +968,15 @@ impl<'a> Checker<'a> {
                         let callee = callees.get(&site.callee).ok_or_else(|| {
                             format!("{path}: call {call:?} names an unverified callee")
                         })?;
+                        let result = checker.sort(
+                            &Proposition::Symbol {
+                                id: callee.result.clone(),
+                            },
+                            &[],
+                        )?;
                         checker
                             .sort(&Proposition::Symbol { id: target.clone() }, &[])?
-                            .expect(Sort::Int)?;
+                            .expect(result)?;
                         if args.len() != callee.params.len() {
                             return Err(format!(
                                 "{path}: call {call:?} has the wrong number of arguments"
@@ -1120,6 +1145,18 @@ impl<'a> Checker<'a> {
                 self.sort(body, &nested)?.expect(Sort::Prop)?;
                 Ok(Sort::Prop)
             }
+            Value { op, args } => {
+                if args.len() != op.signature().len() {
+                    return Err(format!(
+                        "wrong number of arguments for sequence operation {}",
+                        op.name()
+                    ));
+                }
+                for (arg, sort) in args.iter().zip(op.signature()) {
+                    require(arg, *sort)?;
+                }
+                Ok(op.result())
+            }
             App { id, args } => {
                 let function = self
                     .functions
@@ -1265,6 +1302,14 @@ impl<'a> Checker<'a> {
                     self.render_scoped(left, true, typed, binders),
                     self.render_scoped(right, true, typed, binders)
                 );
+            }
+            Proposition::Value { op, args } => {
+                let args = args
+                    .iter()
+                    .map(|arg| self.render_scoped(arg, false, typed, binders))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return format!("{}({args})", op.name());
             }
             Proposition::App { id, args } => {
                 let name = &self.functions[id.as_str()].name;

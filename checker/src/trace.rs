@@ -177,6 +177,25 @@ pub fn rule_explanation(rule: &str, reference: Option<&str>) -> &'static str {
             Some("div_floor_interval") => {
                 "A positive denominator and consecutive multiple bounds determine the floor quotient."
             }
+            Some("div_floor_lower") => {
+                "With a positive denominator, a whole multiple below the numerator bounds the quotient below."
+            }
+            Some("seq_empty_len") => "The empty sequence has length zero.",
+            Some("seq_singleton_len") => "A singleton has length one.",
+            Some("seq_singleton_at") => "The singleton's only element is at index zero.",
+            Some("seq_concat_len") => "Concatenation adds the lengths of its two operands.",
+            Some("seq_concat_left_at") => {
+                "Concatenation keeps the left sequence at its original indices."
+            }
+            Some("seq_concat_right_at") => {
+                "Concatenation offsets right indices by the left length."
+            }
+            Some("seq_slice_len") => {
+                "An in-bounds slice has length equal to the difference of its bounds."
+            }
+            Some("seq_slice_at") => {
+                "An in-bounds slice translates a relative index by its lower bound."
+            }
             Some("length_nonneg") => "A finite sequence has non-negative length.",
             Some("sorted_elim") => "Sortedness gives the order of any two in-range elements.",
             Some("sorted_lower") => {

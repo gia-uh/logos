@@ -8,6 +8,7 @@ pub enum Sort {
     Prop,
     Int,
     Seq,
+    Pair,
 }
 
 impl Sort {
@@ -16,6 +17,52 @@ impl Sort {
             Self::Prop => "prop",
             Self::Int => "int",
             Self::Seq => "seq",
+            Self::Pair => "pair",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueOp {
+    Empty,
+    Singleton,
+    Concat,
+    Slice,
+    Pair,
+    First,
+    Second,
+}
+
+impl ValueOp {
+    pub fn signature(self) -> &'static [Sort] {
+        match self {
+            Self::Empty => &[],
+            Self::Singleton => &[Sort::Int],
+            Self::Concat => &[Sort::Seq, Sort::Seq],
+            Self::Slice => &[Sort::Seq, Sort::Int, Sort::Int],
+            Self::Pair => &[Sort::Seq, Sort::Int],
+            Self::First | Self::Second => &[Sort::Pair],
+        }
+    }
+
+    pub fn result(self) -> Sort {
+        match self {
+            Self::Pair => Sort::Pair,
+            Self::Second => Sort::Int,
+            _ => Sort::Seq,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Singleton => "singleton",
+            Self::Concat => "concat",
+            Self::Slice => "slice",
+            Self::Pair => "pair",
+            Self::First => "first",
+            Self::Second => "second",
         }
     }
 }
@@ -108,6 +155,10 @@ pub enum Proposition {
         id: String,
         args: Vec<Self>,
     },
+    Value {
+        op: ValueOp,
+        args: Vec<Self>,
+    },
 }
 
 use Proposition::*;
@@ -198,6 +249,10 @@ impl Proposition {
                 id: id.clone(),
                 args: args.iter().map(recurse).collect(),
             },
+            Value { op, args } => Value {
+                op: *op,
+                args: args.iter().map(recurse).collect(),
+            },
             Symbol { .. } | Int { .. } | False => self.clone(),
         }
     }
@@ -271,7 +326,7 @@ pub fn instantiate_predicate(
 impl Proposition {
     fn children(&self) -> &[Self] {
         match self {
-            App { args, .. } => args,
+            App { args, .. } | Value { args, .. } => args,
             _ => &[],
         }
     }
@@ -470,6 +525,30 @@ fn normalize(
             sort: *sort,
             body: Box::new(child(body, fuel)?),
         }),
+        Value { op, args } => {
+            let args = args
+                .iter()
+                .map(|arg| child(arg, fuel))
+                .collect::<Result<Vec<_>, _>>()?;
+            if matches!(op, ValueOp::First | ValueOp::Second) {
+                if let [
+                    Value {
+                        op: ValueOp::Pair,
+                        args: fields,
+                    },
+                ] = args.as_slice()
+                {
+                    if let [sequence, count] = fields.as_slice() {
+                        return Ok(if *op == ValueOp::First {
+                            sequence.clone()
+                        } else {
+                            count.clone()
+                        });
+                    }
+                }
+            }
+            Ok(Value { op: *op, args })
+        }
         App { id, args } => {
             let mut args = args
                 .iter()
@@ -578,7 +657,7 @@ fn instantiate_with_fuel(
                 let rest = visit(seq, depth, rest, bound);
                 visit(index, depth, rest, bound)
             }
-            App { args, .. } => args
+            App { args, .. } | Value { args, .. } => args
                 .iter()
                 .fold(rest, |rest, arg| visit(arg, depth, rest, bound)),
             _ => rest,
@@ -608,6 +687,13 @@ fn int(value: &str) -> Proposition {
         value: value.into(),
     }
 }
+fn and(a: Proposition, b: Proposition) -> Proposition {
+    binary!(And, a, b)
+}
+fn sub(a: Proposition, b: Proposition) -> Proposition {
+    binary!(Sub, a, b)
+}
+
 fn add(a: Proposition, b: Proposition) -> Proposition {
     binary!(Add, a, b)
 }
@@ -869,6 +955,51 @@ pub const CORE_LAWS: &[LawSpec] = &[
         sorts: &[Sort::Int, Sort::Int, Sort::Int],
     },
     LawSpec {
+        id: "div_floor_lower",
+        formals: &["a", "b", "q"],
+        sorts: &[Sort::Int, Sort::Int, Sort::Int],
+    },
+    LawSpec {
+        id: "seq_empty_len",
+        formals: &[],
+        sorts: &[],
+    },
+    LawSpec {
+        id: "seq_singleton_len",
+        formals: &["value"],
+        sorts: &[Sort::Int],
+    },
+    LawSpec {
+        id: "seq_singleton_at",
+        formals: &["value"],
+        sorts: &[Sort::Int],
+    },
+    LawSpec {
+        id: "seq_concat_len",
+        formals: &["xs", "ys"],
+        sorts: &[Sort::Seq, Sort::Seq],
+    },
+    LawSpec {
+        id: "seq_concat_left_at",
+        formals: &["xs", "ys", "i"],
+        sorts: &[Sort::Seq, Sort::Seq, Sort::Int],
+    },
+    LawSpec {
+        id: "seq_concat_right_at",
+        formals: &["xs", "ys", "i"],
+        sorts: &[Sort::Seq, Sort::Seq, Sort::Int],
+    },
+    LawSpec {
+        id: "seq_slice_len",
+        formals: &["xs", "lo", "hi"],
+        sorts: &[Sort::Seq, Sort::Int, Sort::Int],
+    },
+    LawSpec {
+        id: "seq_slice_at",
+        formals: &["xs", "lo", "hi", "i"],
+        sorts: &[Sort::Seq, Sort::Int, Sort::Int, Sort::Int],
+    },
+    LawSpec {
         id: "length_nonneg",
         formals: &["xs"],
         sorts: &[Sort::Seq],
@@ -910,10 +1041,22 @@ pub fn law_arg_sorts(id: &str) -> Vec<Sort> {
         .unwrap_or_default()
 }
 
+fn sequence(op: ValueOp, args: Vec<Proposition>) -> Proposition {
+    Value { op, args }
+}
+
+pub fn slice_bounds(xs: Proposition, lo: Proposition, hi: Proposition) -> Proposition {
+    and(
+        and(le(int("0"), lo.clone()), le(lo, hi.clone())),
+        le(hi, len(xs)),
+    )
+}
+
 pub fn instantiate_law(id: &str, args: &[Proposition]) -> Option<Proposition> {
     let a = args.first().cloned();
     let b = args.get(1).cloned();
     let c = args.get(2).cloned();
+    let d = args.get(3).cloned();
     let body = match id {
         "add_assoc" => eq(
             add(add(a.clone()?, b.clone()?), c.clone()?),
@@ -1033,6 +1176,75 @@ pub fn instantiate_law(id: &str, args: &[Proposition]) -> Option<Proposition> {
                     implies(
                         lt(a.clone(), mul(add(q.clone(), int("1")), b.clone())),
                         eq(div(a, b), q),
+                    ),
+                ),
+            )
+        }
+        "div_floor_lower" => {
+            let (a, b, q) = (a?, b?, c?);
+            implies(
+                lt(int("0"), b.clone()),
+                implies(le(mul(q.clone(), b.clone()), a.clone()), le(q, div(a, b))),
+            )
+        }
+        "seq_empty_len" => eq(len(sequence(ValueOp::Empty, vec![])), int("0")),
+        "seq_singleton_len" => eq(len(sequence(ValueOp::Singleton, vec![a?])), int("1")),
+        "seq_singleton_at" => eq(
+            nth(sequence(ValueOp::Singleton, vec![a.clone()?]), int("0")),
+            a?,
+        ),
+        "seq_concat_len" => eq(
+            len(sequence(ValueOp::Concat, vec![a.clone()?, b.clone()?])),
+            add(len(a?), len(b?)),
+        ),
+        "seq_concat_left_at" => {
+            let (xs, ys, i) = (a?, b?, c?);
+            implies(
+                and(le(int("0"), i.clone()), lt(i.clone(), len(xs.clone()))),
+                eq(
+                    nth(sequence(ValueOp::Concat, vec![xs.clone(), ys]), i.clone()),
+                    nth(xs, i),
+                ),
+            )
+        }
+        "seq_concat_right_at" => {
+            let (xs, ys, i) = (a?, b?, c?);
+            implies(
+                and(le(int("0"), i.clone()), lt(i.clone(), len(ys.clone()))),
+                eq(
+                    nth(
+                        sequence(ValueOp::Concat, vec![xs.clone(), ys.clone()]),
+                        add(len(xs), i.clone()),
+                    ),
+                    nth(ys, i),
+                ),
+            )
+        }
+        "seq_slice_len" => {
+            let (xs, lo, hi) = (a?, b?, c?);
+            implies(
+                slice_bounds(xs.clone(), lo.clone(), hi.clone()),
+                eq(
+                    len(sequence(ValueOp::Slice, vec![xs, lo.clone(), hi.clone()])),
+                    sub(hi, lo),
+                ),
+            )
+        }
+        "seq_slice_at" => {
+            let (xs, lo, hi, i) = (a?, b?, c?, d?);
+            implies(
+                slice_bounds(xs.clone(), lo.clone(), hi.clone()),
+                implies(
+                    and(
+                        le(int("0"), i.clone()),
+                        lt(i.clone(), sub(hi.clone(), lo.clone())),
+                    ),
+                    eq(
+                        nth(
+                            sequence(ValueOp::Slice, vec![xs.clone(), lo.clone(), hi]),
+                            i.clone(),
+                        ),
+                        nth(xs, add(lo, i)),
                     ),
                 ),
             )

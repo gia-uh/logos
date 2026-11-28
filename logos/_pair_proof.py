@@ -33,9 +33,16 @@ class _PairSearch(_Search):
             if isinstance(fact.expr, Lt):
                 a, b = fact.expr.left, fact.expr.right
                 shifted = Le(a + 1, b)
-                if not _has_fact(facts, shifted):
-                    strict_order.append((self.fresh("integer_step"), shifted,
-                                         ImpliesElim(CoreLaw("lt_succ_le", (a, b)), fact.proof)))
+                law = "lt_succ_le"
+            elif isinstance(fact.expr, Not) and isinstance(fact.expr.operand, Lt):
+                a, b = fact.expr.operand.left, fact.expr.operand.right
+                shifted = Le(b, a)
+                law = "not_lt_le"
+            else:
+                continue
+            if not _has_fact(facts, shifted):
+                strict_order.append((self.fresh("integer_step"), shifted,
+                                     ImpliesElim(CoreLaw(law, (a, b)), fact.proof)))
         available = [(fact.name, fact.expr) for fact in facts]
         available.extend((name, proposition) for name, proposition, _ in strict_order)
         wanted = _constraint(goal)

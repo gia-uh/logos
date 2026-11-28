@@ -1,7 +1,7 @@
 from logos.expr import (
     Expr, Lit, Var, Add, Sub, Mul, Div, Mod, Neg, Pow, Len, Nth, Sorted,
     Eq, Neq, Lt, Le, Gt, Ge, And, Or, Not, Implies,
-    ForallNode, ExistsNode, App, CaseExpr,
+    ForallNode, ExistsNode, App, CaseExpr, _StructuredTerm,
 )
 
 def normalize_order(expr: Expr) -> Expr:
@@ -25,6 +25,8 @@ def normalize_order(expr: Expr) -> Expr:
             return ExistsNode(var, normalize_order(body))
         case App(name, args, symbol):
             return App(name, [normalize_order(arg) for arg in args], symbol)
+        case _StructuredTerm(op, args):
+            return _StructuredTerm(op, tuple(normalize_order(arg) for arg in args))
         case CaseExpr(branches):
             return CaseExpr([(normalize_order(cond), normalize_order(value)) for cond, value in branches])
         case Len(seq):
@@ -69,6 +71,8 @@ def structural_eq(a: Expr, b: Expr) -> bool:
             return structural_eq(v1,v2) and structural_eq(b1,b2)
         case App(f1,args1), App(f2,args2):
             return f1 == f2 and len(args1)==len(args2) and all(structural_eq(a,b) for a,b in zip(args1,args2))
+        case _StructuredTerm(op1, args1), _StructuredTerm(op2, args2):
+            return op1 == op2 and len(args1) == len(args2) and all(structural_eq(a, b) for a, b in zip(args1, args2))
         case CaseExpr(branches1), CaseExpr(branches2):
             return (len(branches1) == len(branches2) and
                     all(structural_eq(c1, c2) and structural_eq(v1, v2)
@@ -95,6 +99,8 @@ def substitute(expr: Expr, var: Var, val: Expr) -> Expr:
             return ExistsNode(v, substitute(body, var, val))
         case App(name, args, symbol):
             return App(name, [substitute(a, var, val) for a in args], symbol)
+        case _StructuredTerm(op, args):
+            return _StructuredTerm(op, tuple(substitute(arg, var, val) for arg in args))
         case CaseExpr(branches):
             new_branches = [(substitute(cond, var, val), substitute(result, var, val))
                             for cond, result in branches]
@@ -114,7 +120,7 @@ def free_symbol_ids(expr: Expr) -> set[int]:
             return set()
         case ForallNode(var, body) | ExistsNode(var, body):
             return free_symbol_ids(body) - {id(var)}
-        case App(_, args):
+        case App(_, args) | _StructuredTerm(_, args):
             return set().union(*(free_symbol_ids(arg) for arg in args))
         case CaseExpr(branches):
             return set().union(*(free_symbol_ids(part) for branch in branches for part in branch))
@@ -139,6 +145,11 @@ def substitute_symbols(expr: Expr, replacements: dict[int, Expr]) -> Expr:
             return type(expr)(var, substitute_symbols(body, remaining))
         case App(name, args, symbol):
             return App(name, [substitute_symbols(arg, replacements) for arg in args], symbol)
+        case _StructuredTerm(op, args):
+            values = tuple(substitute_symbols(arg, replacements) for arg in args)
+            if op in {"first", "second"} and isinstance(values[0], _StructuredTerm) and values[0].op == "pair":
+                return values[0].args[op == "second"]
+            return _StructuredTerm(op, values)
         case CaseExpr(branches):
             return CaseExpr([
                 (substitute_symbols(cond, replacements), substitute_symbols(value, replacements))
@@ -206,7 +217,7 @@ def free_vars(expr: Expr) -> set[str]:
         case Lit():           return set()
         case ForallNode(v,b): return free_vars(b) - {v.name}
         case ExistsNode(v,b): return free_vars(b) - {v.name}
-        case App(_, args):    return set().union(*(free_vars(a) for a in args))
+        case App(_, args) | _StructuredTerm(_, args):    return set().union(*(free_vars(a) for a in args))
         case CaseExpr(branches):
             result = set()
             for cond, val in branches:

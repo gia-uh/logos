@@ -596,7 +596,7 @@ def program_statement(program: Program):
     from logos.expr import Eq, Implies
 
     equality = Eq(result, App(program.function.name, parameters, program.function))
-    statement = equality if _is_trivial(program.ensures) else Implies(equality, program.ensures)
+    statement = Implies(equality, program.ensures)
     if not _is_trivial(program.requires):
         statement = Implies(program.requires, statement)
     statement = ForallNode(result, statement)

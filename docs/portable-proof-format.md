@@ -132,6 +132,11 @@ conclusion is a proposition rather than an equality.
 | `mul_nonneg`, `div_nonneg` | A product of non-negative integers is non-negative, and `0 <= a`, `0 < b` give `0 <= a // b`. |
 | `div_lt` | `0 < a`, `1 < b` give `a // b < a`. |
 | `div_floor_interval` | `0 < b`, `q*b <= a` and `a < (q+1)*b` give `a // b = q`. |
+| `div_floor_lower` | `0 < b` and `q*b <= a` give `q <= a // b`. |
+| `seq_empty_len` | The empty sequence has length zero. |
+| `seq_singleton_len`, `seq_singleton_at` | A singleton has length one and has its element at index zero. |
+| `seq_concat_len`, `seq_concat_left_at`, `seq_concat_right_at` | Concatenation adds lengths and preserves the indexed elements of each operand, offsetting right indices by the left length. |
+| `seq_slice_len`, `seq_slice_at` | For `0 <= lo <= hi <= len(xs)`, a slice has length `hi-lo` and each valid local index `i` denotes `xs[lo+i]`. |
 | `length_nonneg` | `0 <= len(xs)`. |
 | `sorted_elim` | Sorted `xs` orders every in-range pair `i <= j` with `xs[i] <= xs[j]`. |
 | `sorted_lower`, `sorted_upper` | An element on the low side of a smaller in-range element is smaller than the target, and symmetrically on the high side. |
@@ -641,3 +646,24 @@ The continuation must hold for every exit state satisfying the invariant and
 false guard. The checker quantifies exactly the variables assigned transitively
 by the loop body. All other runtime variables retain their values from entry.
 Index and division safety are checked separately on paths through the program.
+
+### Functional lists and measured self-calls
+
+A `value` expression carries an `op` and ordered `args`. The sequence
+operators are `empty`, `singleton`, `concat` and `slice`. Executable slices
+must prove `0 <= lo <= hi <= len(xs)`. List construction in the functional
+frontend maps updates of an unaliased, fresh Python list to immutable
+sequence concatenation. The list's new value is assigned to its original
+local. Read-only lists and slices have the same element order as in Python.
+
+The `pair` sort contains a sequence followed by an integer. `pair` constructs
+a value and `first` and `second` project its two fields. A helper tuple is
+obtained once, then its fields are assigned to the two unpacking targets.
+
+A program with a `measure` may call itself directly. The measure is an
+integer term over its immutable inputs. The checker proves that it is
+nonnegative under the entry precondition. Each self-call must satisfy the
+callee precondition and evaluate its measure to a strictly smaller
+nonnegative integer before using the callee postcondition. Induction on the
+initial measure justifies each such use. Ordinary helpers are checked before
+their callers. The checker rejects mutual recursion.
