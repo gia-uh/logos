@@ -70,6 +70,7 @@ def test_the_tactic_refuses_a_goal_that_is_not_an_overlap():
 
 
 def test_the_exported_certificate_replays_offline(tmp_path):
+    intervals.common_point_overlaps.check()
     target = tmp_path / "common_point.logos"
     logos.export_proof(intervals.common_point_overlaps, target)
     checked = subprocess.run(
