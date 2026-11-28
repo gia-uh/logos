@@ -18,7 +18,7 @@ from logos.contracts import LogosContractError, ProgramTheorem, _same_code
 from logos.declarative import program_statement
 from logos.expr import Expr
 from logos.programs import Program
-from logos.proofs import verification_conditions
+from logos.proofs import ProofSearchError, build_program_obligations, prove_condition, verification_conditions
 
 from .programs_safety import _execution_conditions
 from .receipts import _CheckedObligation, _ObligationEvidence, _check_regenerated_claim
@@ -30,6 +30,7 @@ class _ProgramObligations:
     source_ref: str
     contract: Expr
     conditions: Mapping[str, Expr]
+    program: Program
 
 
 @dataclass(frozen=True)
@@ -60,10 +61,13 @@ def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramOb
         source_ref = _source_reference(function.about, function.name, digest)
         return (_ProgramObligations(
             function.name, source_ref, function.statement, _conditions(function.program),
+            function.program,
         ),)
 
     return tuple(
-        _ProgramObligations(program.name, source_ref, program_statement(program), _conditions(program))
+        _ProgramObligations(
+            program.name, source_ref, program_statement(program), _conditions(program), program,
+        )
         for declaration, source_ref in _source_declarations(function)
         for program in (declaration.rebuild(),)
     )
@@ -108,18 +112,31 @@ def _check_program(
     If a candidate is supplied, it must have the same target, declarations,
     and association, with only the selected proof body open to replacement.
     """
-    if elaborate is None:
-        from .programs_translation import _elaborate_program_obligation
-
-        elaborate = _elaborate_program_obligation
     plans = _source_obligations(function)
     if candidates is not None:
         keys = {(plan.source_ref, name) for plan in plans for name in plan.conditions}
         if set(candidates) != keys:
             raise ValueError("candidate evidence does not cover exactly the regenerated programs and VCs")
 
+    proposals = {}
+    if elaborate is None:
+        from .programs_translation import _elaborate_program_input, _program_obligation_input
+
+        for plan in plans:
+            proofs = build_program_obligations(plan.program)
+            for name, goal in plan.conditions.items():
+                if name not in proofs:
+                    try:
+                        proofs[name] = prove_condition(goal)
+                    except ProofSearchError as error:
+                        raise ProofSearchError(f"{name}: {error}") from error
+                proposals[plan.source_ref, name] = _program_obligation_input(name, goal, proofs[name])
+
     def check(plan, name, goal):
-        expected = elaborate(name, goal, plan.source_ref)
+        if elaborate is None:
+            expected = _elaborate_program_input(proposals[plan.source_ref, name], plan.source_ref)
+        else:
+            expected = elaborate(name, goal, plan.source_ref)
         supplied = expected.artifact if candidates is None else candidates[plan.source_ref, name]
         checked = _check_regenerated_claim(expected.artifact, supplied, checker=checker, cwd=cwd)
         if json.loads(checked.judgment_json)["unverified_program_ref"] != plan.source_ref:
