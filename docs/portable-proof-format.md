@@ -131,6 +131,7 @@ conclusion is a proposition rather than an equality.
 | `half_lower`, `half_upper` | `0 <= a`, `a < b` give `a <= (a+b)//2 < b`. |
 | `mul_nonneg`, `div_nonneg` | A product of non-negative integers is non-negative, and `0 <= a`, `0 < b` give `0 <= a // b`. |
 | `div_lt` | `0 < a`, `1 < b` give `a // b < a`. |
+| `div_floor_interval` | `0 < b`, `q*b <= a` and `a < (q+1)*b` give `a // b = q`. |
 | `length_nonneg` | `0 <= len(xs)`. |
 | `sorted_elim` | Sorted `xs` orders every in-range pair `i <= j` with `xs[i] <= xs[j]`. |
 | `sorted_lower`, `sorted_upper` | An element on the low side of a smaller in-range element is smaller than the target, and symmetrically on the high side. |
@@ -627,3 +628,16 @@ inventory. Adding a law ID is additive inside `logos-proof-v1`: an older file
 does not mention the new ID and still replays with the same digest. Changing a
 law's statement or the meaning of an expression tag requires a new theory or
 format ID.
+
+### Compositional loop frames
+
+A program with `loop_frames: true` may contain nested loops. The checker
+lists loops in source order and requires one fresh integer ghost for each
+loop's variant. The assertion at each loop head is checked for preservation,
+non-negative variant and strict decrease on any continuing iteration.
+
+For a loop followed by a continuation, the entry must satisfy the invariant.
+The continuation must hold for every exit state satisfying the invariant and
+false guard. The checker quantifies exactly the variables assigned transitively
+by the loop body. All other runtime variables retain their values from entry.
+Index and division safety are checked separately on paths through the program.

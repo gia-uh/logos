@@ -51,6 +51,8 @@ pub struct Program {
     #[serde(default)]
     pub ghosts: Vec<String>,
     pub result: String,
+    #[serde(default)]
+    pub loop_frames: bool,
     pub requires: Proposition,
     pub ensures: Proposition,
     #[serde(default)]
@@ -466,6 +468,7 @@ struct Generator<'a> {
     program: &'a Program,
     callees: &'a HashMap<String, CalleeInfo>,
     sites: HashMap<&'a str, &'a CallSite>,
+    sorts: &'a BTreeMap<String, crate::Sort>,
     obligations: Vec<(String, Proposition)>,
     loops: usize,
     reads: usize,
@@ -540,6 +543,21 @@ impl<'a> Generator<'a> {
                     invariants,
                     decreases_name,
                 } => {
+                    if self.program.loop_frames {
+                        let exit = implies(and(invariant.clone(), not(condition.clone())), q);
+                        let mut assigned = HashSet::new();
+                        assigned_names(body, &mut assigned);
+                        let frame: Vec<&str> = self
+                            .program
+                            .params
+                            .iter()
+                            .chain(&self.program.locals)
+                            .filter(|name| assigned.contains(*name))
+                            .map(String::as_str)
+                            .collect();
+                        q = and(invariant.clone(), close(exit, &frame, self.sorts));
+                        continue;
+                    }
                     let index = self.loops;
                     self.loops += 1;
                     let preserve = implies(
@@ -598,13 +616,61 @@ impl<'a> Generator<'a> {
         Ok(q)
     }
 
+    fn framed_loops(&mut self, statements: &[Statement]) -> Result<(), String> {
+        for statement in statements {
+            match statement {
+                Statement::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => {
+                    self.framed_loops(then_body)?;
+                    self.framed_loops(else_body)?;
+                }
+                Statement::While {
+                    condition,
+                    body,
+                    invariant,
+                    variant,
+                    ..
+                } => {
+                    let index = self.loops;
+                    self.loops += 1;
+                    let ghost = self
+                        .program
+                        .ghosts
+                        .get(index)
+                        .ok_or("program: each framed loop needs a fresh variant ghost")?;
+                    self.sorts[ghost].expect(crate::Sort::Int)?;
+                    let old = symbol(ghost);
+                    let head = and(invariant.clone(), condition.clone());
+                    let preserve = implies(head.clone(), self.wp(body, invariant.clone())?);
+                    let nonnegative = implies(invariant.clone(), le(int(0), variant.clone()));
+                    let end = or(not(condition.clone()), lt(variant.clone(), old.clone()));
+                    let decreases =
+                        implies(eq(old, variant.clone()), implies(head, self.wp(body, end)?));
+                    let prefix = format!("loop{index}");
+                    self.obligations
+                        .push((format!("{prefix}.preserve"), preserve));
+                    self.obligations
+                        .push((format!("{prefix}.variant_nonnegative"), nonnegative));
+                    self.obligations
+                        .push((format!("{prefix}.variant_decreases"), decreases));
+                    self.framed_loops(body)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn reads_in<'b>(
         &mut self,
         statements: &'b [Statement],
         mut path: Proposition,
         mut state: BTreeMap<String, Proposition>,
     ) -> Result<(), String> {
-        for statement in statements {
+        for (offset, statement) in statements.iter().enumerate() {
             match statement {
                 Statement::Assign { name, value } => {
                     let value = subst(value, &state);
@@ -618,18 +684,18 @@ impl<'a> Generator<'a> {
                 } => {
                     let condition = subst(condition, &state);
                     self.read_obligations(&condition, &path)?;
-                    let mut then_state = state.clone();
-                    let mut else_state = state.clone();
+                    // Each branch reaches the continuation with its own local values.
+                    let continuation = &statements[offset + 1..];
+                    let mut then_path = then_body.clone();
+                    then_path.extend_from_slice(continuation);
+                    let mut else_path = else_body.clone();
+                    else_path.extend_from_slice(continuation);
                     self.reads_in(
-                        then_body,
+                        &then_path,
                         and(path.clone(), condition.clone()),
-                        std::mem::take(&mut then_state),
+                        state.clone(),
                     )?;
-                    self.reads_in(
-                        else_body,
-                        and(path.clone(), not(condition)),
-                        std::mem::take(&mut else_state),
-                    )?;
+                    return self.reads_in(&else_path, and(path, not(condition)), state);
                 }
                 Statement::While {
                     condition,
@@ -637,16 +703,19 @@ impl<'a> Generator<'a> {
                     invariant,
                     ..
                 } => {
-                    self.read_obligations(condition, &and(path.clone(), invariant.clone()))?;
+                    self.read_obligations(condition, invariant)?;
                     self.reads_in(
                         body,
                         and(invariant.clone(), condition.clone()),
                         BTreeMap::new(),
                     )?;
+                    // Use facts about the exit state in place of facts about entry.
                     state.clear();
+                    path = and(invariant.clone(), not(condition.clone()));
                 }
                 Statement::Return { value } => {
                     self.read_obligations(&subst(value, &state), &path)?;
+                    return Ok(());
                 }
                 Statement::Call { target, call, args } => {
                     let actuals: Vec<Proposition> =
@@ -670,16 +739,18 @@ impl<'a> Generator<'a> {
                     }
                     mapping.insert(callee.result.clone(), application);
                     if callee.requires_clauses.is_empty() {
-                        self.obligations.push((
+                        Self::call_requirement(
+                            &mut self.obligations,
                             format!("{}.requires", site.id),
                             implies(path.clone(), subst(&callee.requires, &mapping)),
-                        ));
+                        );
                     } else {
                         for clause in &callee.requires_clauses {
-                            self.obligations.push((
+                            Self::call_requirement(
+                                &mut self.obligations,
                                 format!("{}.requires.{}", site.id, clause.name),
                                 implies(path.clone(), subst(&clause.proposition, &mapping)),
-                            ));
+                            );
                         }
                     }
                     state.insert(target.clone(), {
@@ -696,50 +767,74 @@ impl<'a> Generator<'a> {
         Ok(())
     }
 
+    fn call_requirement(
+        obligations: &mut Vec<(String, Proposition)>,
+        name: String,
+        goal: Proposition,
+    ) {
+        if let Some((_, existing)) = obligations.iter_mut().find(|(key, _)| *key == name) {
+            *existing = and(existing.clone(), goal);
+        } else {
+            obligations.push((name, goal));
+        }
+    }
+
     fn read_obligations(
         &mut self,
         expression: &Proposition,
         path: &Proposition,
     ) -> Result<(), String> {
-        let mut reads = Vec::new();
-        collect_reads(expression, &mut reads);
-        for read in reads {
-            let (seq, index) = match read {
-                Proposition::Nth { seq, index } => (seq.as_ref(), index.as_ref()),
-                _ => unreachable!(),
-            };
-            let bounds = and(
-                le(int(0), index.clone()),
-                lt(index.clone(), len(seq.clone())),
-            );
+        let mut guards = Vec::new();
+        collect_guards(expression, &mut guards);
+        for guard in guards {
             let name = format!("read{}", self.reads);
             self.reads += 1;
-            self.obligations.push((name, implies(path.clone(), bounds)));
+            self.obligations.push((name, implies(path.clone(), guard)));
         }
         Ok(())
     }
 }
 
-fn collect_reads<'a>(expr: &'a Proposition, result: &mut Vec<&'a Proposition>) {
+fn collect_guards(expr: &Proposition, result: &mut Vec<Proposition>) {
     use Proposition::*;
     match expr {
         Nth { seq, index } => {
-            result.push(expr);
-            collect_reads(seq, result);
-            collect_reads(index, result);
+            result.push(and(
+                le(int(0), *index.clone()),
+                lt(*index.clone(), len(*seq.clone())),
+            ));
+            collect_guards(seq, result);
+            collect_guards(index, result);
+        }
+        Div { left, right } => {
+            result.push(or(lt(*right.clone(), int(0)), lt(int(0), *right.clone())));
+            collect_guards(left, result);
+            collect_guards(right, result);
+        }
+        And { left, right } | Or { left, right } => {
+            collect_guards(left, result);
+            let evaluated = if matches!(expr, And { .. }) {
+                *left.clone()
+            } else {
+                not(*left.clone())
+            };
+            let mut guards = Vec::new();
+            collect_guards(right, &mut guards);
+            result.extend(
+                guards
+                    .into_iter()
+                    .map(|guard| implies(evaluated.clone(), guard)),
+            );
         }
         Add { left, right }
         | Sub { left, right }
         | Mul { left, right }
-        | Div { left, right }
         | Eq { left, right }
         | Le { left, right }
         | Lt { left, right }
-        | And { left, right }
-        | Or { left, right }
         | Implies { left, right } => {
-            collect_reads(left, result);
-            collect_reads(right, result);
+            collect_guards(left, result);
+            collect_guards(right, result);
         }
         Neg { operand }
         | Not { operand }
@@ -747,10 +842,10 @@ fn collect_reads<'a>(expr: &'a Proposition, result: &mut Vec<&'a Proposition>) {
         | Len { seq: operand }
         | Sorted { seq: operand }
         | Forall { body: operand, .. }
-        | Exists { body: operand, .. } => collect_reads(operand, result),
+        | Exists { body: operand, .. } => collect_guards(operand, result),
         App { args, .. } => {
             for arg in args {
-                collect_reads(arg, result);
+                collect_guards(arg, result);
             }
         }
         _ => {}
@@ -761,6 +856,7 @@ fn collect_reads<'a>(expr: &'a Proposition, result: &mut Vec<&'a Proposition>) {
 pub fn conditions(
     program: &Program,
     callees: &HashMap<String, CalleeInfo>,
+    sorts: &BTreeMap<String, crate::Sort>,
 ) -> Result<Vec<(String, Proposition)>, String> {
     let sites = program
         .calls
@@ -771,6 +867,7 @@ pub fn conditions(
         program,
         callees,
         sites,
+        sorts,
         obligations: Vec::new(),
         loops: 0,
         reads: 0,
@@ -779,6 +876,12 @@ pub fn conditions(
         program.requires.clone(),
         generator.wp(&program.body, program.ensures.clone())?,
     );
+    if program.loop_frames {
+        generator.framed_loops(&program.body)?;
+        if generator.loops != program.ghosts.len() {
+            return Err("program: one fresh variant ghost is required per framed loop".into());
+        }
+    }
     generator.reads_in(&program.body, program.requires.clone(), BTreeMap::new())?;
     generator.obligations.push(("main".into(), main));
     Ok(generator.obligations)
@@ -928,11 +1031,7 @@ pub fn contract(
     let result = Proposition::Symbol {
         id: program.result.clone(),
     };
-    let mut statement = if program.ensures == eq(int(0), int(0)) {
-        eq(result, call)
-    } else {
-        implies(eq(result, call), program.ensures.clone())
-    };
+    let mut statement = implies(eq(result, call), program.ensures.clone());
     if program.requires != eq(int(0), int(0)) {
         statement = implies(program.requires.clone(), statement);
     }
@@ -941,17 +1040,10 @@ pub fn contract(
     Ok(close(statement, &variables, sorts))
 }
 
-pub fn check_definite_assignment(program: &Program) -> Result<(), String> {
-    let params: HashSet<&str> = program.params.iter().map(String::as_str).collect();
-    let locals: HashSet<&str> = program.locals.iter().map(String::as_str).collect();
-    let mut initialized: HashSet<String> = params.iter().map(|id| (*id).to_owned()).collect();
-    check_list(&program.body, &mut initialized, &params, &locals, false)
-}
-
-fn read_names(expr: &Proposition, result: &mut Vec<String>) {
+fn visit_symbols(expression: &Proposition, visit: &mut impl FnMut(&str)) {
     use Proposition::*;
-    match expr {
-        Symbol { id } => result.push(id.clone()),
+    match expression {
+        Symbol { id } => visit(id),
         Add { left, right }
         | Sub { left, right }
         | Mul { left, right }
@@ -961,26 +1053,117 @@ fn read_names(expr: &Proposition, result: &mut Vec<String>) {
         | Lt { left, right }
         | And { left, right }
         | Or { left, right }
-        | Implies { left, right } => {
-            read_names(left, result);
-            read_names(right, result);
+        | Implies { left, right }
+        | Nth {
+            seq: left,
+            index: right,
+        } => {
+            visit_symbols(left, visit);
+            visit_symbols(right, visit);
         }
         Neg { operand }
         | Not { operand }
-        | Pow { base: operand, .. }
         | Len { seq: operand }
-        | Sorted { seq: operand } => read_names(operand, result),
-        Nth { seq, index } => {
-            read_names(seq, result);
-            read_names(index, result);
-        }
-        Forall { body, .. } | Exists { body, .. } => read_names(body, result),
+        | Sorted { seq: operand }
+        | Pow { base: operand, .. }
+        | Forall { body: operand, .. }
+        | Exists { body: operand, .. } => visit_symbols(operand, visit),
         App { args, .. } => {
-            for arg in args {
-                read_names(arg, result);
+            for argument in args {
+                visit_symbols(argument, visit);
             }
         }
         _ => {}
+    }
+}
+
+fn check_symbols(expression: &Proposition, allowed: &HashSet<String>) -> Result<(), String> {
+    let mut invalid = None;
+    visit_symbols(expression, &mut |id| {
+        if !allowed.contains(id) && invalid.is_none() {
+            invalid = Some(id.to_owned());
+        }
+    });
+    if let Some(id) = invalid {
+        return Err(format!(
+            "program: assertion uses out-of-scope variable {id:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn assigned_names(statements: &[Statement], assigned: &mut HashSet<String>) {
+    for statement in statements {
+        match statement {
+            Statement::Assign { name, .. } | Statement::Call { target: name, .. } => {
+                assigned.insert(name.clone());
+            }
+            Statement::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                assigned_names(then_body, assigned);
+                assigned_names(else_body, assigned);
+            }
+            Statement::While { body, .. } => assigned_names(body, assigned),
+            Statement::Return { .. } => {}
+        }
+    }
+}
+
+pub fn check_definite_assignment(program: &Program) -> Result<(), String> {
+    if !block_returns(&program.body) {
+        return Err("program: execution must return a value on every path".into());
+    }
+    let params: HashSet<&str> = program.params.iter().map(String::as_str).collect();
+    let locals: HashSet<&str> = program.locals.iter().map(String::as_str).collect();
+    let mut initialized: HashSet<String> = program.params.iter().cloned().collect();
+    check_symbols(&program.requires, &initialized)?;
+    let mut assigned = HashSet::new();
+    assigned_names(&program.body, &mut assigned);
+    let mut post_scope: HashSet<String> = initialized.difference(&assigned).cloned().collect();
+    post_scope.insert(program.result.clone());
+    check_symbols(&program.ensures, &post_scope)?;
+    check_list(
+        &program.body,
+        &mut initialized,
+        &params,
+        &locals,
+        false,
+        program.loop_frames,
+    )
+}
+
+fn check_runtime_expr(
+    expression: &Proposition,
+    initialized: &HashSet<String>,
+) -> Result<(), String> {
+    use Proposition::*;
+    match expression {
+        Symbol { id } if initialized.contains(id) => Ok(()),
+        Symbol { id } => Err(format!("program: local {id:?} is read before assignment")),
+        Int { .. } | False => Ok(()),
+        Add { left, right }
+        | Sub { left, right }
+        | Mul { left, right }
+        | Div { left, right }
+        | Eq { left, right }
+        | Le { left, right }
+        | Lt { left, right }
+        | And { left, right }
+        | Or { left, right }
+        | Nth {
+            seq: left,
+            index: right,
+        } => {
+            check_runtime_expr(left, initialized)?;
+            check_runtime_expr(right, initialized)
+        }
+        Neg { operand } | Not { operand } | Len { seq: operand } => {
+            check_runtime_expr(operand, initialized)
+        }
+        _ => Err("program: an executable expression contains a logic-only term".into()),
     }
 }
 
@@ -1002,8 +1185,9 @@ fn check_list(
     params: &HashSet<&str>,
     locals: &HashSet<&str>,
     inside_loop: bool,
+    loop_frames: bool,
 ) -> Result<(), String> {
-    for statement in statements {
+    for (position, statement) in statements.iter().enumerate() {
         match statement {
             Statement::Assign { name, value } => {
                 // Parameters are call-by-value initial variables. Rebinding one
@@ -1011,13 +1195,7 @@ fn check_list(
                 if !params.contains(name.as_str()) && !locals.contains(name.as_str()) {
                     return Err(format!("program: assignment to unknown local {name:?}"));
                 }
-                let mut names = Vec::new();
-                read_names(value, &mut names);
-                for used in names {
-                    if locals.contains(used.as_str()) && !initialized.contains(&used) {
-                        return Err(format!("program: local {used:?} is read before assignment"));
-                    }
-                }
+                check_runtime_expr(value, initialized)?;
                 initialized.insert(name.clone());
             }
             Statement::If {
@@ -1025,13 +1203,7 @@ fn check_list(
                 then_body,
                 else_body,
             } => {
-                let mut names = Vec::new();
-                read_names(condition, &mut names);
-                for used in names {
-                    if locals.contains(used.as_str()) && !initialized.contains(&used) {
-                        return Err(format!("program: local {used:?} is read before assignment"));
-                    }
-                }
+                check_runtime_expr(condition, initialized)?;
                 let mut then_initialized = initialized.clone();
                 let mut else_initialized = initialized.clone();
                 let before = initialized.clone();
@@ -1041,6 +1213,7 @@ fn check_list(
                     params,
                     locals,
                     inside_loop,
+                    loop_frames,
                 )?;
                 check_list(
                     else_body,
@@ -1048,6 +1221,7 @@ fn check_list(
                     params,
                     locals,
                     inside_loop,
+                    loop_frames,
                 )?;
                 let then_returns = block_returns(then_body);
                 let else_returns = block_returns(else_body);
@@ -1057,6 +1231,11 @@ fn check_list(
                     );
                 }
                 if then_returns {
+                    if position + 1 != statements.len() {
+                        return Err(
+                            "program: statements after returning branches are unreachable".into(),
+                        );
+                    }
                     *initialized = before;
                 } else {
                     if then_initialized != else_initialized {
@@ -1068,46 +1247,42 @@ fn check_list(
                 }
             }
             Statement::While {
-                condition, body, ..
+                condition,
+                body,
+                invariant,
+                variant,
+                ..
             } => {
-                if inside_loop {
-                    return Err("program: nested loops are not supported".into());
+                if inside_loop && !loop_frames {
+                    return Err("program: nested loops require compositional loop frames".into());
                 }
-                let mut names = Vec::new();
-                read_names(condition, &mut names);
-                for used in names {
-                    if locals.contains(used.as_str()) && !initialized.contains(&used) {
-                        return Err(format!("program: local {used:?} is read before assignment"));
-                    }
-                }
+                check_runtime_expr(condition, initialized)?;
+                check_symbols(invariant, initialized)?;
+                check_symbols(variant, initialized)?;
                 let before = initialized.clone();
                 let mut body_initialized = initialized.clone();
-                check_list(body, &mut body_initialized, params, locals, true)?;
+                check_list(
+                    body,
+                    &mut body_initialized,
+                    params,
+                    locals,
+                    true,
+                    loop_frames,
+                )?;
                 *initialized = before;
             }
             Statement::Return { value } => {
-                let mut names = Vec::new();
-                read_names(value, &mut names);
-                for used in names {
-                    if locals.contains(used.as_str()) && !initialized.contains(&used) {
-                        return Err(format!("program: local {used:?} is read before assignment"));
-                    }
+                if inside_loop || position + 1 != statements.len() {
+                    return Err("program: return must end the function outside a loop".into());
                 }
+                check_runtime_expr(value, initialized)?;
             }
             Statement::Call { target, args, .. } => {
                 if !params.contains(target.as_str()) && !locals.contains(target.as_str()) {
                     return Err(format!("program: call targets unknown local {target:?}"));
                 }
                 for argument in args {
-                    let mut names = Vec::new();
-                    read_names(argument, &mut names);
-                    for used in names {
-                        if locals.contains(used.as_str()) && !initialized.contains(&used) {
-                            return Err(format!(
-                                "program: local {used:?} is read before assignment"
-                            ));
-                        }
-                    }
+                    check_runtime_expr(argument, initialized)?;
                 }
                 initialized.insert(target.clone());
             }

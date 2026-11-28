@@ -57,6 +57,7 @@ class _Generator:
         self.loops = 0
         self.reads = 0
         self.returned = False
+        self.frames = 0
 
     def wp(self, statements, q):
         for statement in reversed(statements):
@@ -72,6 +73,9 @@ class _Generator:
                     Implies(Not(statement.condition), self.wp(statement.else_body, q)),
                 )
             elif isinstance(statement, While):
+                if self.program.loop_frames:
+                    q = And(statement.invariant, self._framed_exit(statement, q))
+                    continue
                 index = self.loops
                 self.loops += 1
                 invariant = statement.invariant
@@ -122,6 +126,42 @@ class _Generator:
                 raise ProofSearchError(f"unsupported statement {type(statement).__name__}")
         return q
 
+    def _framed_exit(self, loop, continuation):
+        exit_condition = Implies(And(loop.invariant, Not(loop.condition)), continuation)
+        assigned = _assigned_names(loop.body)
+        self.frames += 1
+        frame = {
+            id(variable.var): Var(f"_logos_exit_{self.frames}_{variable.name}", variable.sort)
+            for variable in (*self.program.params, *self.program.locals)
+            if variable.name in assigned
+        }
+        exit_condition = _subst(exit_condition, frame)
+        for variable in reversed(tuple(frame.values())):
+            exit_condition = ForallNode(variable, exit_condition)
+        return exit_condition
+
+    def framed_loops(self, statements):
+        for statement in statements:
+            if isinstance(statement, If):
+                self.framed_loops(statement.then_body)
+                self.framed_loops(statement.else_body)
+            elif isinstance(statement, While):
+                index = self.loops
+                self.loops += 1
+                if index >= len(self.program.ghosts):
+                    raise ProofSearchError("each framed loop needs a fresh variant ghost")
+                old = self.program.ghosts[index].var
+                invariant, condition, variant = statement.invariant, statement.condition, statement.variant
+                head = And(invariant, condition)
+                prefix = f"loop{index}"
+                self.obligations[f"{prefix}.preserve"] = Implies(head, self.wp(statement.body, invariant))
+                self.obligations[f"{prefix}.variant_nonnegative"] = Implies(invariant, Le(Lit(0), variant))
+                self.obligations[f"{prefix}.variant_decreases"] = Implies(
+                    Eq(old, variant),
+                    Implies(head, self.wp(statement.body, Or(Not(condition), Lt(variant, old)))),
+                )
+                self.framed_loops(statement.body)
+
     def _variable(self, name: str) -> Var:
         for item in (*self.program.params, *self.program.locals):
             if item.name == name:
@@ -129,7 +169,7 @@ class _Generator:
         raise ProofSearchError(f"unknown program variable {name!r}")
 
     def reads_in(self, statements, path, state):
-        for statement in statements:
+        for offset, statement in enumerate(statements):
             if isinstance(statement, Assign):
                 value = _subst(statement.value, state)
                 self._read_obligations(value, path)
@@ -139,17 +179,22 @@ class _Generator:
             elif isinstance(statement, If):
                 condition = _subst(statement.condition, state)
                 self._read_obligations(condition, path)
-                self.reads_in(statement.then_body, And(path, condition), dict(state))
-                self.reads_in(statement.else_body, And(path, Not(condition)), dict(state))
+                # Each branch reaches the continuation with its own local values.
+                continuation = tuple(statements[offset + 1:])
+                self.reads_in(statement.then_body + continuation, And(path, condition), state)
+                self.reads_in(statement.else_body + continuation, And(path, Not(condition)), state)
+                return
             elif isinstance(statement, While):
                 condition = statement.condition
-                self._read_obligations(condition, And(path, statement.invariant))
+                self._read_obligations(condition, statement.invariant)
                 self.reads_in(
                     statement.body,
                     And(statement.invariant, condition),
                     {},
                 )
+                # Use facts about the exit state in place of facts about entry.
                 state = {}
+                path = And(statement.invariant, Not(condition))
             elif isinstance(statement, Call):
                 callee = statement.callee.program
                 actuals = [_subst(argument, state) for argument in statement.args]
@@ -166,39 +211,57 @@ class _Generator:
                         name = f"{statement.id}.requires.{clause.name}"
                     else:
                         name = f"{statement.id}.requires"
-                    self.obligations[name] = Implies(path, requirement)
+                    goal = Implies(path, requirement)
+                    if name in self.obligations:
+                        goal = And(self.obligations[name], goal)
+                    self.obligations[name] = goal
                 state = dict(state)
                 state[id(self._variable(statement.target))] = value
                 path = And(path, _subst(callee.ensures, mapping))
             elif isinstance(statement, Return):
                 self._read_obligations(_subst(statement.value, state), path)
+                return
 
     def _read_obligations(self, expression, path):
-        for read in _nth_reads(expression):
-            self.obligations[f"read{self.reads}"] = Implies(
-                path, (Lit(0) <= read.index) & (read.index < length(read.seq))
-            )
+        for guard in _evaluation_guards(expression):
+            self.obligations[f"read{self.reads}"] = Implies(path, guard)
             self.reads += 1
 
 
-def _nth_reads(expr: Expr):
+def _evaluation_guards(expr: Expr):
     if isinstance(expr, Nth):
-        yield expr
-        yield from _nth_reads(expr.seq)
-        yield from _nth_reads(expr.index)
+        yield (Lit(0) <= expr.index) & (expr.index < length(expr.seq))
+    if isinstance(expr, Div):
+        yield (expr.right < Lit(0)) | (Lit(0) < expr.right)
+    if isinstance(expr, (And, Or)):
+        yield from _evaluation_guards(expr.left)
+        evaluated = expr.left if isinstance(expr, And) else Not(expr.left)
+        for guard in _evaluation_guards(expr.right):
+            yield Implies(evaluated, guard)
         return
     for field in getattr(expr, "__dataclass_fields__", ()):
         value = getattr(expr, field)
         if isinstance(value, Expr):
-            yield from _nth_reads(value)
+            yield from _evaluation_guards(value)
         elif isinstance(value, (list, tuple)):
             for item in value:
                 if isinstance(item, Expr):
-                    yield from _nth_reads(item)
-        elif isinstance(value, tuple):
-            for item in value:
-                if isinstance(item, Expr):
-                    yield from _nth_reads(item)
+                    yield from _evaluation_guards(item)
+
+
+def _assigned_names(statements):
+    names = set()
+    for statement in statements:
+        if isinstance(statement, Assign):
+            names.add(statement.name)
+        elif isinstance(statement, Call):
+            names.add(statement.target)
+        elif isinstance(statement, If):
+            names.update(_assigned_names(statement.then_body))
+            names.update(_assigned_names(statement.else_body))
+        elif isinstance(statement, While):
+            names.update(_assigned_names(statement.body))
+    return names
 
 
 def verification_conditions(program: Program) -> dict[str, Expr]:
@@ -206,6 +269,8 @@ def verification_conditions(program: Program) -> dict[str, Expr]:
     main = Implies(program.requires, generator.wp(program.body, program.ensures))
     if not generator.returned:
         raise ProofSearchError("program has no return statement")
+    if program.loop_frames:
+        generator.framed_loops(program.body)
     generator.reads_in(program.body, program.requires, {})
     generator.obligations["main"] = main
     return {name: _close(program, goal) for name, goal in generator.obligations.items()}
@@ -341,6 +406,7 @@ def _constraint(expr: Expr) -> _Constraint | None:
 
 def farkas(goal: Expr, facts: list[tuple[str, Expr]]) -> dict[str, Fraction] | None:
     constraints = []
+    goal_label = object()
     for name, expression in facts:
         base = _constraint(expression)
         if base is None:
@@ -356,7 +422,7 @@ def farkas(goal: Expr, facts: list[tuple[str, Expr]]) -> dict[str, Fraction] | N
         base = _constraint(negated)
         if base is None:
             return None
-        constraints.append(base)
+        constraints.append(base.scaled(Fraction(1), goal_label))
     elif not isinstance(goal, Lit) or goal.value is not False:
         return None
     atoms = sorted({key for constraint in constraints for key in constraint.coeffs})
@@ -386,10 +452,11 @@ def farkas(goal: Expr, facts: list[tuple[str, Expr]]) -> dict[str, Fraction] | N
         else:
             contradiction = constraint.constant > 0
         if contradiction:
-            labels = {name: value for name, value in constraint.labels.items() if value != 0}
+            goal_weight = constraint.labels.get(goal_label, Fraction(1))
+            labels = {name: value / goal_weight for name, value in constraint.labels.items()
+                      if name is not goal_label and value != 0}
             if _certificate_valid(goal, facts, labels):
                 return labels
-            return None
     return None
 
 

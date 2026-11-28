@@ -280,6 +280,9 @@ pub fn linearize(
             ))
         }
         Proposition::Mul { left, right } => match (literal(left)?, literal(right)?) {
+            (Some(left), Some(right)) => {
+                Ok((BTreeMap::new(), Rational::from_integer(left * right)))
+            }
             (Some(value), None) => {
                 let (coeffs, constant) = linearize(right)?;
                 let factor = Rational::from_integer(value);

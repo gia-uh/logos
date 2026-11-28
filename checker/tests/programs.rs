@@ -97,3 +97,50 @@ fn rejects_a_missing_obligation() {
     let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
     assert!(error.contains("missing proof"), "{error}");
 }
+
+#[test]
+fn requires_a_guard_for_runtime_division() {
+    let division = json!({"tag": "div", "left": int("1"), "right": symbol("p1")});
+    let error = verify(&program_bundle(division)).err().unwrap();
+    assert!(
+        error.contains("missing proof for program obligation \"read0\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_a_program_that_can_fall_through() {
+    let mut bundle: Value =
+        serde_json::from_slice(&program_bundle(add(symbol("p1"), int("0")))).unwrap();
+    bundle["programs"][0]["body"] = json!([]);
+    let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
+    assert!(error.contains("return a value on every path"), "{error}");
+}
+
+#[test]
+fn rejects_two_executable_bodies_for_one_logical_function() {
+    let mut bundle: Value =
+        serde_json::from_slice(&program_bundle(add(symbol("p1"), int("0")))).unwrap();
+    let mut second = bundle["programs"][0].clone();
+    second["id"] = json!("g2");
+    bundle["programs"].as_array_mut().unwrap().push(second);
+    let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
+    assert!(error.contains("multiple executable bodies"), "{error}");
+}
+
+#[test]
+fn a_trivial_postcondition_cannot_claim_an_arbitrary_result() {
+    let mut bundle: Value =
+        serde_json::from_slice(&program_bundle(add(symbol("p1"), int("0")))).unwrap();
+    let always = eq(int("0"), int("0"));
+    bundle["programs"][0]["ensures"] = always.clone();
+    bundle["programs"][0]["obligations"][0]["proof"]["body"]["body"]["body"]["body"] =
+        json!({"tag": "refl", "term": int("0")});
+    let claimed_equality = bundle["target"]["body"]["body"]["right"]["left"].clone();
+    let supported_claim = &mut bundle["target"]["body"]["body"]["right"];
+    *supported_claim = json!({"tag": "implies", "left": claimed_equality, "right": always});
+    verify(&serde_json::to_vec(&bundle).unwrap()).unwrap_or_else(|error| panic!("{error}"));
+    bundle["target"]["body"]["body"]["right"] = claimed_equality;
+    let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
+    assert!(error.contains("proof conclusion mismatch"), "{error}");
+}
