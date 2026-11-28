@@ -647,3 +647,36 @@ def test_computational_strict_inequality(tmp_path):
         + _logic_order_declarations(), ["lt_neq"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_natural_equality_is_constructively_decidable(tmp_path):
+    from logos.foundation_v2.arithmetic import _NAT, _arrow, _pi
+    from logos.foundation_v2.arithmetic_induction import _eq
+    from logos.foundation_v2.arithmetic_least import _natural_equality_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _natural_equality_declarations(), ["Nat.eqDecidable"],
+    )
+
+    def decision(a, b):
+        same = _eq(_NAT, a, b)
+        return _app("logic.Or.0.0", same, _arrow(same, _app("logic.False")))
+
+    assert declarations[-1]["type"] == _pi(_NAT, lambda a: _pi(_NAT, lambda b: decision(a, b)))
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_natural_bounded_divisibility_is_constructively_decidable(tmp_path):
+    from logos.foundation_v2.arithmetic_least import _bounded_divisibility_declarations, _bounded_least_declarations
+
+    logic = _logic_fixture()
+    for declaration in logic:
+        if declaration["id"] in {"logic.Exists.0.0", "logic.And.0.0"}:
+            declaration["eliminators"] = [{"id": f"{declaration['id']}.elim.0", "sort": 0}]
+
+    declarations = _required_declarations(
+        logic + _arithmetic_declarations() + _order_declarations()
+        + _bounded_least_declarations() + _bounded_divisibility_declarations(), ["Nat.dividesWithQuotientBelow"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])

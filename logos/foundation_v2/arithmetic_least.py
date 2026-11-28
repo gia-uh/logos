@@ -238,3 +238,219 @@ def _bounded_least_declarations():
         _search_theorem(),
         _bounded_least(),
     ]
+
+
+def _natural_equality_declarations():
+    def pred(n):
+        return _nat_cases(_NAT, _ZERO, lambda k: k, n)
+
+    def is_zero(n):
+        return _nat_cases(_U0, _UNIT, lambda _: _FALSE, n, sort=1)
+
+    def decision(a, b):
+        equal = _nat_eq(a, b)
+        return _or(equal, _not(equal))
+
+    def zero_case(b):
+        def reject(k):
+            equal = _nat_eq(_ZERO, _succ(k))
+            return _right(equal, _not(equal), _lambda(equal, lambda proof: _transport(
+                _ZERO, _succ(k), proof, is_zero, _TT,
+            )))
+
+        return _nat_induct(
+            lambda n: decision(_ZERO, n),
+            _left(_nat_eq(_ZERO, _ZERO), _not(_nat_eq(_ZERO, _ZERO)), _refl(_ZERO)),
+            lambda k, _: reject(k), b,
+        )
+
+    def step(a, ih):
+        def reject_zero():
+            equal = _nat_eq(_succ(a), _ZERO)
+            return _right(equal, _not(equal), _lambda(equal, lambda proof: _app(
+                _transport(
+                    _succ(a), _ZERO, proof, lambda n: _arrow(is_zero(n), _FALSE),
+                    _lambda(_FALSE, lambda no: no),
+                ),
+                _TT,
+            )))
+
+        def compare(b):
+            small = _nat_eq(a, b)
+            large = _nat_eq(_succ(a), _succ(b))
+            return _choose(
+                small, _not(small), decision(_succ(a), _succ(b)),
+                lambda equal: _left(large, _not(large), _transport(
+                    a, b, equal, lambda n: _nat_eq(_succ(a), _succ(n)), _refl(_succ(a)),
+                )),
+                lambda not_equal: _right(large, _not(large), _lambda(large, lambda equal: _app(
+                    not_equal, _transport(
+                        _succ(a), _succ(b), equal, lambda n: _nat_eq(a, pred(n)), _refl(a),
+                    ),
+                ))),
+                _app(ih, b),
+            )
+
+        return _lambda(_NAT, lambda b: _nat_induct(
+            lambda n: decision(_succ(a), n), reject_zero(), lambda k, _: compare(k), b,
+        ))
+
+    def claim(a):
+        return _pi(_NAT, lambda b: decision(a, b))
+
+    return [_theorem(
+        "Nat.eqDecidable", _pi(_NAT, claim),
+        _lambda(_NAT, lambda a: _nat_induct(claim, _lambda(_NAT, zero_case), step, a)),
+    )]
+
+
+def _nat_lt_weaken():
+    def claim(b):
+        return _pi(_NAT, lambda a: _arrow(_below(a, b), _below(a, _succ(b))))
+
+    def base(a):
+        return _lambda(_below(a, _ZERO), lambda impossible: _absurd(_below(a, _succ(_ZERO)), impossible))
+
+    def step(b, ih):
+        def at(a):
+            return _arrow(_below(a, _succ(b)), _below(a, _succ(_succ(b))))
+
+        return _lambda(_NAT, lambda a: _nat_induct(
+            at, _lambda(_UNIT, lambda unit: unit),
+            lambda smaller, _: _app(ih, smaller),
+            a,
+        ))
+
+    return _theorem(
+        "Nat.ltWeaken", _pi(_NAT, claim),
+        _lambda(_NAT, lambda b: _nat_induct(claim, _lambda(_NAT, base), step, b)),
+    )
+
+
+def _nat_lt_successor_self():
+    def claim(n):
+        return _below(n, _succ(n))
+
+    return _theorem(
+        "Nat.ltSuccessorSelf", _pi(_NAT, claim),
+        _lambda(_NAT, lambda n: _nat_induct(claim, _TT, lambda _, ih: ih, n)),
+    )
+
+
+def _bounded_witness_body(p, bound, n):
+    return _app(_AND, _below(n, bound), _app(p, n))
+
+
+def _bounded_witness(p, bound):
+    return _app(_EXISTS, _NAT, _lambda(_NAT, lambda n: _bounded_witness_body(p, bound, n)))
+
+
+def _bounded_witness_decision(p, bound):
+    return _or(_bounded_witness(p, bound), _no_before(p, bound))
+
+
+def _insert_bounded_witness(p, bound, n, below, witness):
+    return _app(
+        f"{_EXISTS}.intro", _NAT, _lambda(_NAT, lambda m: _bounded_witness_body(p, bound, m)), n,
+        _app(f"{_AND}.intro", _below(n, bound), _app(p, n), below, witness),
+    )
+
+
+def _extend_bounded_witness(p, bound):
+    upper = _succ(bound)
+
+    def move(n):
+        prior = _bounded_witness_body(p, bound, n)
+        below, at_n = _below(n, bound), _app(p, n)
+        return _lambda(prior, lambda evidence: _app(
+            f"{_AND}.elim.0", below, at_n, _lambda(prior, lambda _: _bounded_witness(p, upper)),
+            _lambda(below, lambda lt: _lambda(at_n, lambda witness: _insert_bounded_witness(
+                p, upper, n, _app("Nat.ltWeaken", bound, n, lt), witness,
+            ))),
+            evidence,
+        ))
+
+    return _app(
+        f"{_EXISTS}.elim.0", _NAT, _lambda(_NAT, lambda n: _bounded_witness_body(p, bound, n)),
+        _lambda(_bounded_witness(p, bound), lambda _: _bounded_witness(p, upper)),
+        _lambda(_NAT, move),
+    )
+
+
+def _bounded_exists_decidable():
+    def decide(p, decision, n):
+        def result(bound):
+            return _bounded_witness_decision(p, bound)
+
+        def step(bound, previously):
+            upper = _succ(bound)
+            present, absent = _bounded_witness(p, upper), _no_before(p, upper)
+
+            def extend_none(none_before):
+                at_bound = _app(p, bound)
+
+                def reject(not_at_bound):
+                    return _right(present, absent, _lambda(_NAT, lambda n: _lambda(
+                        _below(n, upper), lambda before: _choose(
+                            _below(n, bound), _nat_eq(n, bound), _not(_app(p, n)),
+                            lambda lt: _app(none_before, n, lt),
+                            lambda eq: _app("Nat.rejectEqual", p, n, bound, eq, not_at_bound),
+                            _app("Nat.ltBoundary", bound, n, before),
+                        ),
+                    )))
+
+                return _choose(
+                    at_bound, _not(at_bound), result(upper),
+                    lambda witness: _left(present, absent, _insert_bounded_witness(
+                        p, upper, bound, _app("Nat.ltSuccessorSelf", bound), witness,
+                    )),
+                    reject, _app(decision, bound),
+                )
+
+            return _choose(
+                _bounded_witness(p, bound), _no_before(p, bound), result(upper),
+                lambda evidence: _left(present, absent, _app(_extend_bounded_witness(p, bound), evidence)),
+                extend_none, previously,
+            )
+
+        return _nat_induct(
+            result,
+            _right(_bounded_witness(p, _ZERO), _no_before(p, _ZERO), _lambda(_NAT, lambda candidate: _lambda(
+                _EMPTY, lambda impossible: _absurd(_not(_app(p, candidate)), impossible),
+            ))),
+            step,
+            n,
+        )
+
+    return _theorem(
+        "Nat.existsBelowDecidable", _pi(_PREDICATE, lambda p: _arrow(
+            _decides(p), _pi(_NAT, lambda bound: _bounded_witness_decision(p, bound)),
+        )),
+        _lambda(_PREDICATE, lambda p: _lambda(
+            _decides(p), lambda decision: _lambda(_NAT, lambda bound: decide(p, decision, bound)),
+        )),
+    )
+
+
+def _bounded_divisibility():
+    def factor(d, value):
+        return _lambda(_NAT, lambda n: _nat_eq(_app("Nat.mul", d, n), value))
+
+    def decision(d, value):
+        return _lambda(_NAT, lambda n: _app("Nat.eqDecidable", _app("Nat.mul", d, n), value))
+
+    return _theorem(
+        "Nat.dividesWithQuotientBelow", _pi(_NAT, lambda d: _pi(_NAT, lambda n: _pi(
+            _NAT, lambda bound: _bounded_witness_decision(factor(d, n), bound),
+        ))),
+        _lambda(_NAT, lambda d: _lambda(_NAT, lambda n: _app(
+            "Nat.existsBelowDecidable", factor(d, n), decision(d, n),
+        ))),
+    )
+
+
+def _bounded_divisibility_declarations():
+    return [
+        *_natural_equality_declarations(), _nat_lt_weaken(), _nat_lt_successor_self(),
+        _bounded_exists_decidable(), _bounded_divisibility(),
+    ]
