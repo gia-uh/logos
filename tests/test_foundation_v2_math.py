@@ -527,3 +527,19 @@ def test_factored_signed_operations_match_python(tmp_path, a, b, operation, comp
         tmp_path, declarations, _app(operation, _compact_int(a), _compact_int(b)),
         compute(a, b), literal=_compact_int,
     )
+
+
+@pytest.mark.parametrize("outer,inner", [("pred", "succ"), ("succ", "pred")])
+def test_signed_steps_are_inverse(tmp_path, outer, inner):
+    from logos.foundation_v2.arithmetic import _pi
+    from logos.foundation_v2.arithmetic_induction import _eq
+    from logos.foundation_v2.arithmetic_step import _step_declarations
+
+    identifier = f"Int.{outer}{inner.capitalize()}"
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _step_declarations(), [identifier],
+    )
+    assert declarations[-1]["type"] == _pi(_INT, lambda n: _eq(
+        _INT, _app(f"Int.{outer}", _app(f"Int.{inner}", n)), n,
+    ))
+    _replay(tmp_path, declarations[:-1], declarations[-1])
