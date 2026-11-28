@@ -1149,3 +1149,39 @@ Import with `from logos.domains.graphs import check_all`.
 `check_all()`
 
 Check the path-order lemma with the installed Rust verifier.
+
+## General graph theorems
+
+[Path induction and tree coloring](what-can-you-reach.html).
+
+### logos.domains.graph_theory.path_membership_transport
+
+Import with `from logos.domains.graph_theory import path_membership_transport`.
+
+`path_membership_transport(order: Int, adjacency: Seq, subset: Seq, path: Seq, end: Int)`
+
+A path prefix starting in an edge-closed subset ends in that subset.
+
+### logos.domains.graph_theory.color_parent_tree_prefix
+
+Import with `from logos.domains.graph_theory import color_parent_tree_prefix`.
+
+`color_parent_tree_prefix(parents: Seq, size: Int)`
+
+Construct a bit coloring for a nonempty prefix of a numbered parent tree.
+
+### logos.domains.tree_coloring.tree_parent_numbering
+
+Import with `from logos.domains.tree_coloring import tree_parent_numbering`.
+
+`tree_parent_numbering(order: Int, adjacency: Seq)`
+
+Construct an edge-preserving parent numbering of every vertex of a finite tree.
+
+### logos.domains.tree_coloring.tree_two_coloring
+
+Import with `from logos.domains.tree_coloring import tree_two_coloring`.
+
+`tree_two_coloring(order: Int, adjacency: Seq)`
+
+Construct a proper bit coloring for a nonempty finite simple undirected tree.

@@ -109,19 +109,45 @@ grown_edges = p.apply(_append_leaf_edges, parents, colors, parent_order,
                       prefix_positive, grows, bits, edges)
 ```
 
-The first certificate checks the parent-sequence theorem. A second theorem,
-`color_graph_with_parent_numbering`, takes a numbering that maps every original
-edge to a parent edge. It checks that the colors read through that numbering
-give a bit to every original vertex and different bits at every original edge.
-The mathematical coverage argument above supplies the existence of that
-numbering.
+The checked coverage proof starts with the usual tree hypotheses on the
+numbered adjacency matrix. The matrix is symmetric and has no diagonal edge.
+Connectedness means that every pair of vertices has a nonempty simple path,
+including a one-vertex path when the endpoints coincide. Acyclicity rules out a
+closing edge on any simple path with at least three vertices.
+
+`tree_parent_numbering` starts with vertex zero numbered and every other vertex
+unassigned. Its outer induction processes the original vertex indices. At
+each step connectedness supplies a simple path from the root to the next
+vertex. The inner induction walks that path. It keeps the existing numbering
+if the next vertex already has a number. Otherwise it appends that vertex and
+uses the preceding vertex on the path as its parent. To see why there cannot
+be another old neighbor, join the two old neighbors by a path inside the
+selected subtree. Adding the new vertex and closing the resulting path would
+make a cycle. This proves that the new parent array covers every original edge
+between selected vertices. The invariant also keeps paths within the selected
+set, retains old selections, and bounds all assigned numbers.
+
+```python
+path, simple = p.obtain(p.apply(connected, 0, k, root, target))
+# In the path induction, the preceding vertex has already been numbered.
+# If the next vertex is fresh, this checked lemma extends the numbering.
+attached = p.apply(_attach_numbered_vertex, order, adjacency, parents, mask,
+                   parent, added, nonempty, tree, old.left(), parent_vertex,
+                   added_vertex, selected_parent, fresh, edge)
+```
+
+When the outer induction reaches the graph's order, every original vertex
+has a valid number and each original edge maps to a parent edge. The checked
+coloring proof composes this numbering with the witness constructed by leaf
+extension. The two sequences in the witness give the color of original vertex
+`u` as `colors[numbering[u]]`.
 
 ```python
 from logos import check, export_proof
-from logos.domains.graph_theory import color_parent_tree_prefix
+from logos.domains.tree_coloring import tree_two_coloring
 
-check(color_parent_tree_prefix)
-export_proof(color_parent_tree_prefix, "tree-coloring.logos")
+check(tree_two_coloring)
+export_proof(tree_two_coloring, "tree-coloring.logos")
 ```
 
 ```bash
@@ -482,4 +508,12 @@ python book/examples/general_graph_proofs.py .
 logos check --strict path-fixture.logos
 logos check --strict path-singleton.logos
 logos check --strict tree-fixture.logos
+```
+
+The one-vertex graph also applies the ordinary-tree theorem directly. Its
+matrix has one zero entry and its only simple endpoint path has one vertex.
+
+```bash
+python book/examples/ordinary_tree_example.py ordinary-tree-singleton.logos
+logos check --strict ordinary-tree-singleton.logos
 ```

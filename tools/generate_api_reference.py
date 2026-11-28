@@ -289,6 +289,15 @@ def render():
     for name in ("DirectedGraph", "GraphPath", "Reachability", "path_order_lemma", "check_all"):
         _, node = resolve(module, name)
         lines.extend(render_entry(module, name, node))
+    lines.append("## General graph theorems\n\n"
+                 "[Path induction and tree coloring](what-can-you-reach.html).\n\n")
+    for module, names in (
+        ("logos.domains.graph_theory", ("path_membership_transport", "color_parent_tree_prefix")),
+        ("logos.domains.tree_coloring", ("tree_parent_numbering", "tree_two_coloring")),
+    ):
+        for name in names:
+            _, node = resolve(module, name)
+            lines.extend(render_entry(module, name, node))
     return "".join(lines).rstrip() + "\n"
 
 

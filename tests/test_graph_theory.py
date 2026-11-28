@@ -98,3 +98,25 @@ def test_numbering_pullback_constructs_original_graph_coloring(tmp_path):
     assert any(node.get("tag") == "theorem_ref" and
                node.get("id") == "coloring_respects_numbered_graph"
                for node in _nodes(bundle["lemmas"]))
+
+
+def test_standard_tree_theorem_and_concrete_instance(monkeypatch, tmp_path):
+    from logos.domains.tree_coloring import tree_two_coloring
+
+    check(tree_two_coloring)
+    general = export_proof(tree_two_coloring, tmp_path / "ordinary-tree.logos")
+    verify_artifact(general.artifact, strict=True)
+    proof = json.loads(general.artifact)
+    numbering = next(lemma for lemma in proof["lemmas"] if lemma["id"] == "tree_parent_numbering")
+    numbering["proof"] = {"tag": "refl", "term": {"tag": "int", "value": "0"}}
+    with pytest.raises(LogosProofError, match="Rust logos check failed"):
+        verify_artifact(json.dumps(proof).encode(), strict=True)
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "book" / "examples"))
+    from ordinary_tree_example import singleton_tree_coloring
+
+    check(singleton_tree_coloring)
+    instance = export_proof(singleton_tree_coloring, tmp_path / "ordinary-singleton.logos")
+    verify_artifact(instance.artifact, strict=True)
+    assert any(node.get("tag") == "theorem_ref" and node["id"] == "tree_two_coloring"
+               for node in _nodes(json.loads(instance.artifact)["proof"]))
