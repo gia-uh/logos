@@ -57,13 +57,19 @@ def _conditions(program: Program) -> Mapping[str, Expr]:
     return MappingProxyType({**original, **_execution_conditions(program, original)})
 
 
+def _source_reference(function: Callable, name: str, digest: str) -> str:
+    module = function.__module__.encode()
+    bound_digest = sha256(module + b"\0" + digest.encode()).hexdigest()
+    return f"python:{name}:{bound_digest}"
+
+
 def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramObligations, ...]:
     """Revalidate the source and regenerate its closed VCs, callees first."""
     if isinstance(function, ProgramTheorem):
         function._revalidate()
         source = inspect.getsource(function.about).encode()
         digest = sha256(source + b"\0" + repr(function.statement).encode()).hexdigest()
-        source_ref = f"python:{function.name}:{digest}"
+        source_ref = _source_reference(function.about, function.name, digest)
         return (_ProgramObligations(
             function.name, source_ref, function.statement, _conditions(function.program),
         ),)
@@ -85,7 +91,7 @@ def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramOb
         for call in declaration.translation.calls:
             visit(call.callee)
         program = declaration.rebuild()
-        source_ref = f"python:{program.name}:{declaration.fingerprint()}"
+        source_ref = _source_reference(declaration.fn, program.name, declaration.fingerprint())
         plans[id(declaration)] = _ProgramObligations(
             program.name, source_ref, _contract(program),
             _conditions(program),

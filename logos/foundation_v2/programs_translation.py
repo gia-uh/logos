@@ -11,6 +11,7 @@ from logos.kernel import ProofTerm
 from logos.portable import artifact_bytes, statement_declarations
 from logos.proofs import prove_condition
 
+from .programs import _source_reference
 from .receipts import _ObligationEvidence
 
 
@@ -35,7 +36,7 @@ def _elaborate_source_contract(theorem: ContractTheorem) -> tuple[str, _Obligati
     # Bind the whole function, including the unselected branch.
     source = inspect.getsource(theorem.about).encode()
     digest = sha256(source + b"\0" + artifact).hexdigest()
-    source_ref = f"python:{theorem.name}:{digest}"
+    source_ref = _source_reference(theorem.about, theorem.name, digest)
     return source_ref, _elaborate_program_input(artifact, source_ref)
 
 
