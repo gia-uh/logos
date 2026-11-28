@@ -48,11 +48,11 @@ def _relation_declarations():
         _inductive("Int.lt", [
             ("Int.lt.next", (_INT,), (_var(0), _next(_var(0)))),
             ("Int.lt.prepend", (_INT, _INT, _lt(_next(_var(1)), _var(0))), (_var(2), _var(1))),
-        ], indices=(_INT, _INT)),
+        ], indices=(_INT, _INT), eliminators=(0, 1)),
         _inductive("Int.le", [
             ("Int.le.refl", (_INT,), (_var(0), _var(0))),
             ("Int.le.strict", (_INT, _INT, _lt(_var(1), _var(0))), (_var(2), _var(1))),
-        ], indices=(_INT, _INT)),
+        ], indices=(_INT, _INT), eliminators=(0, 1)),
     ]
 
 

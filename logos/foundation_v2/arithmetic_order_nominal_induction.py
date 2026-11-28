@@ -6,7 +6,6 @@ from .arithmetic_order_nominal import _le, _lt, _next
 from .arithmetic_order_nominal_laws import _cases
 
 _FALSE = _global("logic.False")
-_PREDICATE = _arrow(_INT, _universe())
 _ONE = _int_literal(1)
 
 
@@ -20,7 +19,7 @@ def _apply_step(lower, base, step):
     return _app(step, lower, _app("Int.le.refl", lower), base)
 
 
-def _induction_on_strict_order(predicate, lower, upper, evidence):
+def _induction_on_strict_order(predicate, lower, upper, evidence, sort):
     def motive(lo, hi):
         return _arrow(_app(predicate, lo), _arrow(_step_type(predicate, lo), _app(predicate, hi)))
 
@@ -52,12 +51,15 @@ def _induction_on_strict_order(predicate, lower, upper, evidence):
     return _cases(
         "Int.lt", lower, upper, evidence, motive,
         _lambda(_INT, next_case), _lambda(_INT, lambda lo: _lambda(_INT, lambda hi: more_case(lo, hi))),
+        sort=sort,
     )
 
 
-def _signed_lower_bound_induction():
+def _signed_lower_bound_induction(sort):
+    predicate_type = _arrow(_INT, _universe(sort))
+
     def bind(make, body):
-        return make(_INT, lambda lo: make(_PREDICATE, lambda predicate: make(
+        return make(_INT, lambda lo: make(predicate_type, lambda predicate: make(
             _app(predicate, lo), lambda base: make(_step_type(predicate, lo), lambda advance: make(
                 _INT, lambda i: make(_le(lo, i), lambda within: body(predicate, lo, i, within, base, advance)),
             )),
@@ -73,12 +75,13 @@ def _signed_lower_bound_induction():
                 _step_type(predicate, a), lambda _: at_a,
             ))),
             _lambda(_INT, lambda a: _lambda(_INT, lambda b: _lambda(
-                _lt(a, b), lambda evidence: _induction_on_strict_order(predicate, a, b, evidence),
+                _lt(a, b), lambda evidence: _induction_on_strict_order(predicate, a, b, evidence, sort),
             ))),
+            sort=sort,
         ), base, advance)
 
     return _theorem(
-        "Int.inductFrom",
+        "Int.inductFrom" if sort == 0 else f"Int.inductFrom.{sort}",
         bind(_pi, lambda predicate, _, i, within, base, advance: _app(predicate, i)),
         bind(_lambda, proof),
     )
@@ -101,7 +104,7 @@ def _le_excludes_reverse_strict():
 
 
 def _nominal_signed_lower_bound_declarations():
-    return [_signed_lower_bound_induction(), _le_excludes_reverse_strict()]
+    return [_signed_lower_bound_induction(0), _signed_lower_bound_induction(1), _le_excludes_reverse_strict()]
 
 
 def _literal_lower_bound(lower):

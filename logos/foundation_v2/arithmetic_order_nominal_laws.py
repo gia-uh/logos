@@ -4,9 +4,9 @@ from .arithmetic import _INT, _app, _arrow, _lambda, _pi, _theorem
 from .arithmetic_order_nominal import _le, _lt, _next
 
 
-def _cases(relation, a, b, witness, motive, left, right):
+def _cases(relation, a, b, witness, motive, left, right, *, sort=0):
     return _app(
-        relation + ".rec0",
+        f"{relation}.rec{sort}",
         _lambda(_INT, lambda x: _lambda(_INT, lambda y: _lambda(
             _app(relation, x, y), lambda _: motive(x, y),
         ))),
