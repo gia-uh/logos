@@ -502,7 +502,7 @@ def test_legacy_append_singleton_length_replays_the_original_equation():
                     {"id": "elt", "name": "elt", "sort": "int"}]
     verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
     proof["args"].reverse()
-    with pytest.raises(LogosProofError, match="no checked native concat length"):
+    with pytest.raises(LogosProofError, match="no checked native declaration for 'seq_concat_len'"):
         verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
 
 
@@ -576,3 +576,19 @@ def test_unused_generated_eliminators_are_omitted_from_native_evidence():
     declaration = next(item for item in json.loads(receipt.artifact)["declarations"]
                        if item["id"] == "logic.False")
     assert declaration["eliminators"] == [{"id": "logic.False.elim.0", "sort": 0}]
+
+
+def test_legacy_concat_right_zero_preserves_the_archived_range_premise():
+    pytest.importorskip("logos.foundation_v2.arithmetic_step")
+    xs, ys = (node("symbol", id=name) for name in ("xs", "ys"))
+    zero = node("int", value="0")
+    index = node("add", left=node("len", seq=xs), right=zero)
+    joined = node("value", op="concat", args=[xs, ys])
+    left = node("nth", seq=joined, index=index)
+    right = node("nth", seq=ys, index=zero)
+    in_range = node("and", left=node("le", left=zero, right=zero),
+                    right=node("lt", left=zero, right=node("len", seq=ys)))
+    goal = node("implies", left=in_range, right=node("eq", left=left, right=right))
+    proof = node("core_law", id="seq_concat_right_at", args=[xs, ys, zero])
+    declarations = [{"id": name, "name": name, "sort": "seq"} for name in ("xs", "ys")]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)

@@ -7,6 +7,7 @@ import re
 from . import wire as w
 from .legacy_functions import _bind_functions, _call
 from .legacy_pairs import _pair_sort, _pair_value
+from .legacy_sequence import _SEQUENCE_LAW_ARITY, _sequence_law
 from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm, _decimal, _globals, _spine
 
 
@@ -38,7 +39,10 @@ def _registry():
     singleton_concat = getattr(sequence, "_sequence_singleton_concat_length_declarations", None)
     if singleton_concat is not None:
         declarations += singleton_concat()
+        from .arithmetic_step import _step_declarations
 
+        declarations += _step_declarations() + sequence._sequence_step_declarations()
+        declarations += sequence._sequence_concat_boundary_declarations()
 
     try:
         from .program_recursion import _recursion_declarations
@@ -173,8 +177,8 @@ def _law(translator, node, scope):
     name = node["id"]
     if name in {"seq_empty_len", "seq_singleton_len", "seq_singleton_at"}:
         return _sequence_equality(translator, node, scope)
-    if name == "seq_concat_len":
-        return _singleton_concat_length(translator, node, scope)
+    if name in _SEQUENCE_LAW_ARITY:
+        return _sequence_law(translator, node, scope, require)
     syntax, formals = _law_schema(name)
     arguments = [translator.term(argument, scope).term for argument in node["args"]]
     if len(arguments) != len(formals):
@@ -209,22 +213,6 @@ def _sequence_equality(translator, node, scope):
     return Proof(w.app(head, *args), claim, 0)
 
 
-def _singleton_concat_length(translator, node, scope):
-    args = node["args"]
-    if len(args) != 2:
-        raise TranslationError("wrong argument count for legacy seq_concat_len")
-    left, right = args
-    if right["tag"] != "value" or right["op"] != "singleton" or len(right["args"]) != 1:
-        raise TranslationError("no checked native concat length law for this right sequence")
-    sequence = translator.term(left, scope).term
-    element = translator.term(right["args"][0], scope).term
-    name = "Seq.concatLengthRightSingleton"
-    head = require(translator, name)
-    claim = w.instantiate(translator.declarations[name]["type"]["body"], sequence)
-    claim = w.instantiate(claim["body"], element)
-    return Proof(w.app(head, sequence, element), claim, 0)
-
-
 def _is_zero(node):
     return node["tag"] == "int" and _decimal(node["value"]) == 0
 
@@ -234,18 +222,19 @@ def _signed_induction(translator, node, scope):
     bound = translator.term(node["bound"], scope).term
     at_zero = _is_zero(node["bound"])
     predicate, level = translator.formula(node["predicate"], scope.value(integer, 0))
-    if level != 0:
-        raise TranslationError("checked native signed induction requires a level-zero predicate")
-    if at_zero:
+    if at_zero and level == 0:
         induction = require(translator, "Int.inductFromZero")
-        to_le = require(translator, "not_lt_zero_le")
-        to_not_lt = require(translator, "zero_le_not_lt")
         parameters = ()
     else:
-        induction = require(translator, "Int.inductFrom")
+        name = "Int.inductFrom" if level == 0 else f"Int.inductFrom.{level}"
+        induction = require(translator, name)
+        parameters = (bound,)
+    if at_zero:
+        to_le = require(translator, "not_lt_zero_le")
+        to_not_lt = require(translator, "zero_le_not_lt")
+    else:
         to_le = require(translator, "not_lt_le")
         to_not_lt = require(translator, "le_not_lt")
-        parameters = (bound,)
     base = translator.proof(node["base"], scope)
     step = translator.proof(node["step"], scope)
     step_type = translator._unfold_function_type(step.type)
@@ -262,7 +251,7 @@ def _signed_induction(translator, node, scope):
     checked = w.app(induction, *parameters, w.lam(integer, predicate), base.term, adapted_step)
     conclusion = w.app(w.lift(checked, 2), i, conclusion_evidence)
     return Proof(w.lam(integer, w.lam(not_lt, conclusion)),
-                 w.pi(integer, translator._arrow(not_lt, 0, predicate, 0)), 0)
+                 w.pi(integer, translator._arrow(not_lt, 0, predicate, level)), level)
 
 
 def _linear(translator, node, scope):
