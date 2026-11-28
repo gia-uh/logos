@@ -721,7 +721,7 @@ def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
 
 
 def inspect_artifact(artifact: bytes) -> str:
-    """Return the Rust checker's Markdown reading of these exact proof bytes."""
+    """Recheck these proof bytes and return a Markdown account of the judgment."""
     data = _decode_artifact(artifact)
     if data.get("format") == foundation_wire.FORMAT:
         executable = _checker_executable()

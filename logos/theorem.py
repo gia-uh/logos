@@ -168,12 +168,11 @@ class _Proof:
         return self.receipt is not None
 
     def inspect(self) -> str:
-        """Return the Rust checker's Markdown reading of the current receipt.
+        """Return Markdown for the current receipt after native replay.
 
-        The reading is produced from the exact artifact bytes that the Rust
-        checker verified; it is never reconstructed in Python. Authored claim,
-        strategy and ``p.note`` commentary travel in those bytes and are
-        labelled as commentary by the checker.
+        For v1, the checker renders the derivation and labels authored
+        commentary. For v2, Python renders the native judgment, including
+        the checked type and reachable assumptions.
         """
         had_receipt = self._receipt is not None
         receipt = self.receipt
