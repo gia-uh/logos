@@ -181,45 +181,45 @@ def _addend_view_declarations():
     return [basis, _curried_definition("Int.addWithCase", (_ADD_KIND, _INT, _INT), _INT, _select_addition), witness]
 
 
+def _one_addition_case(m, case):
+    return _eq(_INT, _nonnegative(_succ(m)), _app(
+        "Int.addWithCase", case, _int_literal(1), _nonnegative(m),
+    ))
+
+
+def _prove_add_one_nonnegative(m):
+    return _app(
+        "Int.nonnegativeAddendView.rec0",
+        _lambda(_MAGNITUDE, lambda n: _lambda(_ADD_KIND, lambda c: _lambda(
+            _addend_view(n, c), lambda _: _one_addition_case(n, c),
+        ))),
+        _refl(_INT, _int_literal(1)), _refl(_INT, _int_literal(2)),
+        _lambda(_MAGNITUDE, lambda n: _app("Int.addOneNonnegativeGeneral", n)),
+        m, _nonnegative_addend(m), _app("Int.classifyNonnegativeAddend", m),
+    )
+
+
 def _add_one_nonnegative_declarations():
-    one = _int_literal(1)
-
-    def result(m):
-        return _nonnegative(_succ(m))
-
-    def selected(m, case):
-        return _app("Int.addWithCase", case, one, _nonnegative(m))
-
-    def claim(m, case):
-        return _eq(_INT, result(m), selected(m, case))
-
     def general(m):
+        successor = _succ(m)
         total = _app("Positive.add", _positive_literal(1), m)
         return _transport(
-            _MAGNITUDE, _succ(m), total, _app("Positive.addOneLeft", m),
-            lambda value: _eq(_INT, result(m), _nonnegative(value)), _refl(_INT, result(m)),
-        )
-
-    def prove(m):
-        return _app(
-            "Int.nonnegativeAddendView.rec0",
-            _lambda(_MAGNITUDE, lambda n: _lambda(_ADD_KIND, lambda c: _lambda(
-                _addend_view(n, c), lambda _: claim(n, c),
-            ))),
-            _refl(_INT, one), _refl(_INT, _int_literal(2)),
-            _lambda(_MAGNITUDE, lambda n: _app("Int.addOneNonnegativeGeneral", n)),
-            m, _nonnegative_addend(m), _app("Int.classifyNonnegativeAddend", m),
+            _MAGNITUDE, successor, total, _app("Positive.addOneLeft", m),
+            lambda value: _eq(_INT, _nonnegative(successor), _nonnegative(value)),
+            _refl(_INT, _nonnegative(successor)),
         )
 
     return [
         _theorem(
-            "Int.addOneNonnegativeGeneral", _pi(_MAGNITUDE, lambda m: claim(m, _ADD_GENERAL)),
+            "Int.addOneNonnegativeGeneral", _pi(_MAGNITUDE, lambda m: _one_addition_case(m, _ADD_GENERAL)),
             _lambda(_MAGNITUDE, general),
         ),
         _theorem(
             "Int.addOneNonnegative",
-            _pi(_MAGNITUDE, lambda m: _eq(_INT, result(m), _app("Int.add", one, _nonnegative(m)))),
-            _lambda(_MAGNITUDE, prove),
+            _pi(_MAGNITUDE, lambda m: _eq(
+                _INT, _nonnegative(_succ(m)), _app("Int.add", _int_literal(1), _nonnegative(m)),
+            )),
+            _lambda(_MAGNITUDE, _prove_add_one_nonnegative),
         ),
     ]
 
