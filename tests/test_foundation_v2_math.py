@@ -13,7 +13,7 @@ from logos.foundation_v2.arithmetic import (
 from logos.foundation_v2.sequence import _seq_literal, _sequence_declarations
 
 
-def _replay(tmp_path, declarations, target):
+def _replay(tmp_path, declarations, target, *, expected_exit=0):
     checker = os.environ.get("LOGOS_FOUNDATION_CHECKER") or shutil.which("logos")
     if not checker:
         pytest.skip("An installed Logos v2 checker is required")
@@ -28,7 +28,13 @@ def _replay(tmp_path, declarations, target):
         input=json.dumps(artifact, separators=(",", ":")),
         cwd=tmp_path, text=True, capture_output=True, timeout=10,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == expected_exit, result.stderr
+    if expected_exit:
+        error = json.loads(result.stderr)
+        assert error["protocol_version"] == 2
+        assert error["status"] == "error"
+        assert "type mismatch" in error["error"]
+        return
     receipt = json.loads(result.stdout)
     assert receipt["protocol_version"] == 2
     assert receipt["status"] == "verified"
@@ -37,21 +43,20 @@ def _replay(tmp_path, declarations, target):
     assert receipt["assumptions"] == []
 
 
-def _int_conversion(tmp_path, declarations, expression, expected):
+def _int_conversion(tmp_path, declarations, expression, expected, *, literal=_int_literal, expected_exit=0):
     variable = {"tag": "var", "index": 0}
     equality = _inductive(
-        "Test.intEq", [("Test.refl", (), (variable, variable))],
+        "Test.intEq", [("Test.refl", (_INT,), (variable, variable))],
         indices=(_INT, _INT),
     )
-    # One constructor field supplies the common value of both indices.
-    equality["constructors"][0]["fields"] = [_INT]
-    value = _int_literal(expected)
+    value = literal(expected)
     _replay(
         tmp_path, declarations + [equality],
         _theorem(
             "Test.result", _app("Test.intEq", expression, value),
             _app("Test.refl", value),
         ),
+        expected_exit=expected_exit,
     )
 
 
@@ -85,4 +90,41 @@ def test_sequence_length(tmp_path):
     _int_conversion(
         tmp_path, _arithmetic_declarations() + _sequence_declarations(),
         _app("Seq.len", _seq_literal([-2, 3])), 2,
+    )
+
+
+def test_integer_reflexivity_is_universal(tmp_path):
+    from logos.foundation_v2.arithmetic import _lambda, _pi
+    from logos.foundation_v2.arithmetic_order import _order_declarations
+
+    _replay(
+        tmp_path, _arithmetic_declarations() + _order_declarations(),
+        _theorem(
+            "Test.result", _pi(_INT, lambda a: _app("Int.le", a, a)),
+            _lambda(_INT, lambda a: _app("le_refl", a)),
+        ),
+    )
+
+
+# Exact stamp from the frozen complete-trace target.
+_TRACE_STAMP = 107887098832191144707980840506797882036763697702787606072354650306523584149934
+
+
+@pytest.mark.parametrize("n", [_TRACE_STAMP, -_TRACE_STAMP])
+def test_compact_stamp_reflexivity(tmp_path, n):
+    from logos.foundation_v2.arithmetic_compact import _compact_declarations, _int_literal
+
+    assert abs(n).bit_length() == 256
+    _int_conversion(
+        tmp_path, _compact_declarations(), _int_literal(n), n, literal=_int_literal,
+    )
+
+
+@pytest.mark.parametrize("offset", [1, 1 << 249])
+def test_compact_rejects_stamp_mutation(tmp_path, offset):
+    from logos.foundation_v2.arithmetic_compact import _compact_declarations, _int_literal
+
+    _int_conversion(
+        tmp_path, _compact_declarations(), _int_literal(_TRACE_STAMP + offset), _TRACE_STAMP,
+        literal=_int_literal, expected_exit=1,
     )
