@@ -13,19 +13,19 @@ from logos.domains.transition_systems import FiniteTransitionSystem, State
 from logos.portable import artifact_bytes
 
 
-def graph_claim(graph: DirectedGraph, answer: Reachability) -> bytes:
+def _graph_claim(graph: DirectedGraph, answer: Reachability) -> bytes:
     """Encode a path or separator, with the exact model stamp in the target."""
     statement, proof = graph._certificate(answer)
     return artifact_bytes("finite_graph", statement, (), proof)
 
 
-def safety_claim(system: FiniteTransitionSystem, invariant: Iterable[State]) -> bytes:
+def _safety_claim(system: FiniteTransitionSystem, invariant: Iterable[State]) -> bytes:
     """Encode initiation, named transition closure and invariant safety."""
     statement, proof = system._certificate(invariant, prove=True)
     return artifact_bytes("finite_safety", statement, (), proof)
 
 
-def temporal_claim(
+def _temporal_claim(
     model: TemporalModel,
     formula: Formula,
     bound: int,
@@ -39,7 +39,7 @@ def temporal_claim(
     return artifact_bytes("finite_temporal", statement, (), proof)
 
 
-def elaborate_finite_claim(source_claim: bytes) -> bytes:
+def _elaborate_finite_claim(source_claim: bytes) -> bytes:
     """Elaborate a closed instance claim into a foundation certificate."""
     import json
 

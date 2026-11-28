@@ -23,7 +23,7 @@ def _divisors(expression: Expr):
                     yield from _divisors(element)
 
 
-def division_conditions(program: Program) -> dict[str, Expr]:
+def _division_conditions(program: Program) -> dict[str, Expr]:
     """Prove that evaluated denominators are nonzero on each source path."""
     goals = {}
     variables = {item.name: item.var for item in (*program.params, *program.locals)}

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from logos.foundation_v2.graphs_candidates import GRAPH_CANDIDATES
-from logos.foundation_v2.receipts_candidates import PANEL_THRESHOLD_LEMMAS, savings_input
+from logos.foundation_v2.receipts_candidates import PANEL_THRESHOLD_LEMMAS, _savings_input
 
 
 def test_frozen_graph_evidence_ids_are_distinct():
@@ -22,13 +22,13 @@ def test_graph_candidate_inputs_match_frozen_bytes(tmp_path):
         pytest.skip("set LOGOS_GRAPH_CANDIDATE_EVIDENCE to the frozen evidence root")
     for row in GRAPH_CANDIDATES:
         directory = Path(evidence) / f"ordinary-candidate-{row.source_revision[:7]}"
-        bundle = json.loads(row.read_input(directory))
+        bundle = json.loads(row._read_input(directory))
         assert bundle["format"] == "logos-proof-v1"
         assert bundle["custom_axioms"] == []
     row = GRAPH_CANDIDATES[-1]
     (tmp_path / row.filename).write_bytes(b"{}")
     with pytest.raises(ValueError, match="digest differs"):
-        row.read_input(tmp_path)
+        row._read_input(tmp_path)
 
 
 def test_savings_receipt_detects_source_or_evidence_changes(tmp_path):
@@ -38,7 +38,7 @@ def test_savings_receipt_detects_source_or_evidence_changes(tmp_path):
     directory = Path(evidence)
     source = directory / "counting.py"
     proof = directory / "savings-artifact.logos"
-    frozen = savings_input(source, proof)
+    frozen = _savings_input(source, proof)
     data = json.loads(frozen.proof)
     assert data["name"] == frozen.entry
     assert [len(program["obligations"]) for program in data["programs"]] == [13, 42, 2]
@@ -46,8 +46,8 @@ def test_savings_receipt_detects_source_or_evidence_changes(tmp_path):
     mutant = tmp_path / "counting.py"
     mutant.write_bytes(frozen.source.replace(b"before + across + after", b"before - across + after"))
     with pytest.raises(ValueError, match="source digest differs"):
-        savings_input(mutant, proof)
+        _savings_input(mutant, proof)
     bad_proof = tmp_path / "proof.logos"
     bad_proof.write_bytes(frozen.proof + b"\n")
     with pytest.raises(ValueError, match="proof digest differs"):
-        savings_input(source, bad_proof)
+        _savings_input(source, bad_proof)

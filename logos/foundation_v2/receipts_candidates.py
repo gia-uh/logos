@@ -27,13 +27,13 @@ PANEL_THRESHOLD_LEMMAS = (
 
 
 @dataclass(frozen=True)
-class SavingsInput:
+class _SavingsInput:
     source: bytes
     proof: bytes
     entry: str = SAVINGS_ENTRY
 
 
-def savings_input(source: Path, proof: Path) -> SavingsInput:
+def _savings_input(source: Path, proof: Path) -> _SavingsInput:
     """Require the exact source module and evidence of the frozen receipt."""
     source_bytes = source.read_bytes()
     if sha256(source_bytes).hexdigest() != SAVINGS_SOURCE_SHA256:
@@ -41,4 +41,4 @@ def savings_input(source: Path, proof: Path) -> SavingsInput:
     proof_bytes = proof.read_bytes()
     if sha256(proof_bytes).hexdigest() != SAVINGS_PROOF_SHA256:
         raise ValueError("savings proof digest differs from the frozen receipt")
-    return SavingsInput(source_bytes, proof_bytes)
+    return _SavingsInput(source_bytes, proof_bytes)

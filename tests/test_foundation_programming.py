@@ -8,9 +8,9 @@ from book.examples.binary_search import binary_search
 from book.examples.declarative_calls import first_or_zero
 from logos import function
 from logos.expr import ForallNode, Implies
-from logos.foundation_v2.programs import source_obligations
+from logos.foundation_v2.programs import _source_obligations
 from logos.foundation_v2.receipts import (
-    ObligationEvidence, ObligationReplayError, check_obligation,
+    _ObligationEvidence, _ObligationReplayError, _check_obligation,
 )
 
 
@@ -20,7 +20,7 @@ def constant() -> int:
 
 
 def test_regenerate_program_conditions_and_callees():
-    search, = source_obligations(binary_search)
+    search, = _source_obligations(binary_search)
     assert tuple(search.conditions) == (
         "loop0.preserve.below_cut", "loop0.preserve.above_cut",
         "loop0.preserve.keeps_order", "loop0.preserve.bounds",
@@ -28,16 +28,16 @@ def test_regenerate_program_conditions_and_callees():
         "loop0.variant_nonnegative.remaining",
         "loop0.variant_decreases.remaining", "read0", "read1", "main",
     )
-    callee, caller = source_obligations(first_or_zero)
+    callee, caller = _source_obligations(first_or_zero)
     assert callee.name == "first"
     assert tuple(callee.conditions) == ("read0", "main")
     assert tuple(caller.conditions) == ("call0.requires.nonempty", "main")
     assert callee.source_ref != caller.source_ref
-    assert source_obligations(first_or_zero)[1].source_ref == caller.source_ref
+    assert _source_obligations(first_or_zero)[1].source_ref == caller.source_ref
 
 
 def test_trivial_postcondition_is_still_an_implication():
-    plan, = source_obligations(constant)
+    plan, = _source_obligations(constant)
     assert isinstance(plan.contract, ForallNode)
     assert isinstance(plan.contract.body, Implies)
 
@@ -52,18 +52,18 @@ def test_strict_foundation_replay_checks_target_type_and_source(tmp_path):
     artifact["program_ref"] = "python:example:source-digest"
 
     def replay(value, expected=expected_type, source_ref=artifact["program_ref"]):
-        return check_obligation(
-            "main", ObligationEvidence(json.dumps(value).encode(), "identity", expected),
+        return _check_obligation(
+            "main", _ObligationEvidence(json.dumps(value).encode(), "identity", expected),
             checker=Path(checker), cwd=tmp_path, source_ref=source_ref,
         )
 
     assert json.loads(replay(artifact).judgment_json)["assumptions"] == []
-    with pytest.raises(ObligationReplayError, match="differs"):
+    with pytest.raises(_ObligationReplayError, match="differs"):
         replay(artifact, source_ref="python:mutant:different-source")
-    with pytest.raises(ObligationReplayError, match="differs"):
+    with pytest.raises(_ObligationReplayError, match="differs"):
         replay(artifact, expected={"tag": "universe", "level": 0})
     artifact["declarations"][-1]["body"] = {"tag": "var", "index": 99}
-    with pytest.raises(ObligationReplayError, match="exited 1"):
+    with pytest.raises(_ObligationReplayError, match="exited 1"):
         replay(artifact)
 
 
@@ -81,7 +81,7 @@ def test_legacy_production_loop_keeps_target_and_checks_dynamic_divisors():
     namespace["adapt"] = adapt
     exec(declaration, namespace)
     theorem = namespace["adapt_bias_nonnegative"]
-    plan, = source_obligations(theorem)
+    plan, = _source_obligations(theorem)
     assert structural_eq(theorem.statement, plan.contract)
     assert tuple(plan.conditions) == (
         "loop0.preserve", "loop0.exit", "loop0.variant_nonnegative",
@@ -108,7 +108,7 @@ def unknown_divisor(value: int, divisor: int) -> int:
 def test_literal_negative_division_and_variable_definedness():
     from logos.expr import Div, Eq, Not
 
-    static, = source_obligations(signed_quotient)
+    static, = _source_obligations(signed_quotient)
     assert signed_quotient() == -4
     assert tuple(static.conditions) == ("main",)
     goal = static.conditions["main"]
@@ -117,7 +117,7 @@ def test_literal_negative_division_and_variable_definedness():
     assert isinstance(goal.consequent.left, Div)
     assert goal.consequent.right.value == -4
 
-    dynamic, = source_obligations(unknown_divisor)
+    dynamic, = _source_obligations(unknown_divisor)
     guard = dynamic.conditions["division0.nonzero"]
     while isinstance(guard, ForallNode):
         guard = guard.body
@@ -132,10 +132,10 @@ def test_literal_negative_division_and_variable_definedness():
 def test_source_code_mutation_invalidates_generated_conditions(monkeypatch):
     from logos.contracts import LogosContractError
 
-    source_obligations(signed_quotient)
+    _source_obligations(signed_quotient)
     monkeypatch.setattr(signed_quotient, "__code__", (lambda: -3).__code__)
     with pytest.raises(LogosContractError, match="code object"):
-        source_obligations(signed_quotient)
+        _source_obligations(signed_quotient)
 
 
 def test_signed_floor_source_proves_exact_vc_and_rejects_truncation(tmp_path):
@@ -146,13 +146,13 @@ def test_signed_floor_source_proves_exact_vc_and_rejects_truncation(tmp_path):
     translator_module = pytest.importorskip("logos.foundation_v2.translate")
     arithmetic = pytest.importorskip("logos.foundation_v2.arithmetic")
 
-    from logos.foundation_v2.programs import check_program
+    from logos.foundation_v2.programs import _check_program
     from logos.kernel import Refl
     from logos.portable import artifact_bytes
 
     from book.examples.graph_reachability import example_graph, goal_answer
-    from logos.foundation_v2.graphs import elaborate_finite_claim, graph_claim
-    from logos.foundation_v2.receipts import check_regenerated_claim
+    from logos.foundation_v2.graphs import _elaborate_finite_claim, _graph_claim
+    from logos.foundation_v2.receipts import _check_regenerated_claim
 
     integer = wire.global_("Int")
     programs = []
@@ -194,18 +194,18 @@ def test_signed_floor_source_proves_exact_vc_and_rejects_truncation(tmp_path):
             translator.add(wire.theorem(name, target, proof))
             data = wire.encode(list(translator.declarations.values()), name, program_ref=source_ref)
             programs.append(data)
-            return ObligationEvidence(data, name, target)
+            return _ObligationEvidence(data, name, target)
         return elaborate
 
     options = {"checker": Path(checker), "cwd": tmp_path}
-    receipt, = check_program(signed_quotient, certificate(-4), **options)
+    receipt, = _check_program(signed_quotient, certificate(-4), **options)
     checked, = receipt.obligations
     assert json.loads(checked.judgment_json)["assumptions"] == []
-    with pytest.raises(ObligationReplayError, match="exited 1"):
-        check_program(signed_quotient, certificate(-3), **options)
+    with pytest.raises(_ObligationReplayError, match="exited 1"):
+        _check_program(signed_quotient, certificate(-3), **options)
 
     graph = example_graph()
-    finite = json.loads(elaborate_finite_claim(graph_claim(graph, goal_answer(graph))))
+    finite = json.loads(_elaborate_finite_claim(_graph_claim(graph, goal_answer(graph))))
     signed = json.loads(programs[0])
     declarations = {entry["id"]: entry for entry in finite["declarations"]}
     for entry in signed["declarations"]:
@@ -220,4 +220,23 @@ def test_signed_floor_source_proves_exact_vc_and_rejects_truncation(tmp_path):
                  wire.global_(left["id"]), wire.global_(right["id"])),
     )
     data = wire.encode([*declarations.values(), mixed], mixed["id"])
-    check_regenerated_claim(data, data, **options)
+    _check_regenerated_claim(data, data, **options)
+
+
+def test_first_callee_proofs_replay_each_real_source_obligation(tmp_path):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    pytest.importorskip("logos.foundation_v2.translate")
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+
+    from book.examples.declarative_calls import first
+    from logos.foundation_v2.programs import _check_program
+    from logos.foundation_v2.programs_translation import _elaborate_program_obligation
+
+    receipt, = _check_program(
+        first, _elaborate_program_obligation, checker=Path(checker), cwd=tmp_path,
+    )
+    assert tuple(checked.name for checked in receipt.obligations) == ("read0", "main")
+    for checked in receipt.obligations:
+        assert json.loads(checked.judgment_json)["assumptions"] == []

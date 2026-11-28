@@ -10,20 +10,20 @@ from examples.request_ack import claim, complete, failure, protocol
 from examples.two_client_lock import INVARIANT, START, VIOLATION, lock_model
 from logos.domains.temporal import TemporalCounterexample
 from logos.foundation_v2.graphs import (
-    elaborate_finite_claim, graph_claim, safety_claim, temporal_claim,
+    _elaborate_finite_claim, _graph_claim, _safety_claim, _temporal_claim,
 )
-from logos.foundation_v2.receipts import ObligationReplayError, check_regenerated_claim
+from logos.foundation_v2.receipts import _ObligationReplayError, _check_regenerated_claim
 
 
 def _source_claims():
     graph = example_graph()
     return [
-        graph_claim(graph, goal_answer(graph)),
-        graph_claim(graph, island_answer(graph)),
-        safety_claim(lock_model(), INVARIANT),
-        temporal_claim(protocol(), claim, 2),
-        temporal_claim(protocol(), claim, 2, trace=complete),
-        temporal_claim(protocol(missing_ack=True), claim, 2, trace=failure, expect=False),
+        _graph_claim(graph, goal_answer(graph)),
+        _graph_claim(graph, island_answer(graph)),
+        _safety_claim(lock_model(), INVARIANT),
+        _temporal_claim(protocol(), claim, 2),
+        _temporal_claim(protocol(), claim, 2, trace=complete),
+        _temporal_claim(protocol(missing_ack=True), claim, 2, trace=failure, expect=False),
     ]
 
 
@@ -42,12 +42,12 @@ def test_frozen_source_claims_reproduce_exact_inputs():
 def test_mutated_domain_inputs_preserve_distinct_claims_and_failures():
     graph = example_graph()
     mutant = example_graph(route_to_island=True)
-    assert graph_claim(graph, island_answer(graph)) != graph_claim(mutant, island_answer(mutant))
+    assert _graph_claim(graph, island_answer(graph)) != _graph_claim(mutant, island_answer(mutant))
     with pytest.raises(ValueError, match="illegal step 2"):
         lock_model().replay_violation(START, VIOLATION)
     lock_model(occupied_acquire=True).replay_violation(START, VIOLATION)
     with pytest.raises(TemporalCounterexample) as rejected:
-        temporal_claim(protocol(missing_ack=True), claim, 2)
+        _temporal_claim(protocol(missing_ack=True), claim, 2)
     assert rejected.value.trace == failure
 
 
@@ -62,9 +62,9 @@ def test_foundation_replays_exact_source_claims_and_rejects_changed_stamp(tmp_pa
     regenerated_claims = _source_claims()
     independent_claims = _source_claims()
     for original, independent in zip(regenerated_claims, independent_claims, strict=True):
-        expected = elaborate_finite_claim(original)
-        supplied = elaborate_finite_claim(independent)
-        result = check_regenerated_claim(expected, supplied, **options)
+        expected = _elaborate_finite_claim(original)
+        supplied = _elaborate_finite_claim(independent)
+        result = _check_regenerated_claim(expected, supplied, **options)
         assert json.loads(result.judgment_json)["assumptions"] == []
 
     original = regenerated_claims[0]
@@ -77,7 +77,7 @@ def test_foundation_replays_exact_source_claims_and_rejects_changed_stamp(tmp_pa
     changed_value = str(int(value) ^ 1)
     # This changes the target and all copies of the stamp in the proof.
     mutated = json.dumps(bundle).replace(f'"{value}"', f'"{changed_value}"').encode()
-    candidate = elaborate_finite_claim(mutated)
-    check_regenerated_claim(candidate, candidate, **options)
-    with pytest.raises(ObligationReplayError, match="differs from regenerated source"):
-        check_regenerated_claim(elaborate_finite_claim(original), candidate, **options)
+    candidate = _elaborate_finite_claim(mutated)
+    _check_regenerated_claim(candidate, candidate, **options)
+    with pytest.raises(_ObligationReplayError, match="differs from regenerated source"):
+        _check_regenerated_claim(_elaborate_finite_claim(original), candidate, **options)

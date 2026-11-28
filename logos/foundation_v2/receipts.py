@@ -14,7 +14,7 @@ from typing import Any
 
 
 @dataclass(frozen=True)
-class ObligationEvidence:
+class _ObligationEvidence:
     """Certificate bytes and the target/type computed by the frontend."""
 
     artifact: bytes
@@ -23,24 +23,24 @@ class ObligationEvidence:
 
 
 @dataclass(frozen=True)
-class CheckedObligation:
+class _CheckedObligation:
     name: str
     artifact_sha256: str
     judgment_json: bytes
 
 
-class ObligationReplayError(ValueError):
+class _ObligationReplayError(ValueError):
     pass
 
 
-def check_obligation(
+def _check_obligation(
     name: str,
-    evidence: ObligationEvidence,
+    evidence: _ObligationEvidence,
     *,
     checker: Path,
     cwd: Path,
     source_ref: str | None,
-) -> CheckedObligation:
+) -> _CheckedObligation:
     """Require the same exact, postulate-free theorem in both checker modes."""
     expected = {
         "protocol_version": 2,
@@ -62,26 +62,26 @@ def check_obligation(
         )
         if result.returncode != 0:
             diagnostic = (result.stderr or result.stdout).decode(errors="replace").strip()
-            raise ObligationReplayError(
+            raise _ObligationReplayError(
                 f"{name} ({'strict' if mode else 'normal'}): "
                 f"checker exited {result.returncode}: {diagnostic}"
             )
         try:
             actual_json = json.dumps(json.loads(result.stdout), sort_keys=True).encode()
         except (ValueError, UnicodeError) as error:
-            raise ObligationReplayError(f"{name}: malformed checker judgment") from error
+            raise _ObligationReplayError(f"{name}: malformed checker judgment") from error
         if actual_json != expected_json:
-            raise ObligationReplayError(f"{name}: checker judgment differs from expected")
-    return CheckedObligation(name, sha256(evidence.artifact).hexdigest(), expected_json)
+            raise _ObligationReplayError(f"{name}: checker judgment differs from expected")
+    return _CheckedObligation(name, sha256(evidence.artifact).hexdigest(), expected_json)
 
 
-def check_regenerated_claim(
+def _check_regenerated_claim(
     expected_artifact: bytes,
     candidate_artifact: bytes,
     *,
     checker: Path,
     cwd: Path,
-) -> CheckedObligation:
+) -> _CheckedObligation:
     """Replay a proof against an independently regenerated target and environment."""
 
     def scope(raw: bytes):
@@ -103,13 +103,13 @@ def check_regenerated_claim(
             canonical_scope = json.dumps(bundle, sort_keys=True)
             return target, selected["type"], bundle.get("program_ref"), canonical_scope
         except (ValueError, TypeError, KeyError) as error:
-            raise ObligationReplayError("invalid foundation claim or environment") from error
+            raise _ObligationReplayError("invalid foundation claim or environment") from error
 
     target, type_, source_ref, expected_scope = scope(expected_artifact)
     _, _, _, actual_scope = scope(candidate_artifact)
     if actual_scope != expected_scope:
-        raise ObligationReplayError("candidate claim or environment differs from regenerated source")
-    return check_obligation(
-        target, ObligationEvidence(candidate_artifact, target, type_),
+        raise _ObligationReplayError("candidate claim or environment differs from regenerated source")
+    return _check_obligation(
+        target, _ObligationEvidence(candidate_artifact, target, type_),
         checker=checker, cwd=cwd, source_ref=source_ref,
     )

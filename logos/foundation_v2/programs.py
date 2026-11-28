@@ -19,12 +19,12 @@ from logos.expr import App, Eq, Expr, ForallNode, Implies
 from logos.programs import Program
 from logos.proofs import verification_conditions
 
-from .programs_safety import division_conditions
-from .receipts import CheckedObligation, ObligationEvidence, check_obligation
+from .programs_safety import _division_conditions
+from .receipts import _CheckedObligation, _ObligationEvidence, _check_obligation
 
 
 @dataclass(frozen=True)
-class ProgramObligations:
+class _ProgramObligations:
     name: str
     source_ref: str
     contract: Expr
@@ -32,11 +32,11 @@ class ProgramObligations:
 
 
 @dataclass(frozen=True)
-class ProgramReceipt:
+class _ProgramReceipt:
     """A source association backed by individually checked obligations."""
 
     source_ref: str
-    obligations: tuple[CheckedObligation, ...]
+    obligations: tuple[_CheckedObligation, ...]
 
 
 def _contract(program: Program) -> Expr:
@@ -53,17 +53,17 @@ def _contract(program: Program) -> Expr:
 
 
 def _conditions(program: Program) -> Mapping[str, Expr]:
-    return MappingProxyType({**verification_conditions(program), **division_conditions(program)})
+    return MappingProxyType({**verification_conditions(program), **_division_conditions(program)})
 
 
-def source_obligations(function: Callable | ProgramTheorem) -> tuple[ProgramObligations, ...]:
+def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramObligations, ...]:
     """Revalidate the source and regenerate its closed VCs, callees first."""
     if isinstance(function, ProgramTheorem):
         function._revalidate()
         source = inspect.getsource(function.about).encode()
         digest = sha256(source + b"\0" + repr(function.statement).encode()).hexdigest()
         source_ref = f"python:{function.name}:{digest}"
-        return (ProgramObligations(
+        return (_ProgramObligations(
             function.name, source_ref, function.statement, _conditions(function.program),
         ),)
 
@@ -85,7 +85,7 @@ def source_obligations(function: Callable | ProgramTheorem) -> tuple[ProgramObli
             visit(call.callee)
         program = declaration.rebuild()
         source_ref = f"python:{program.name}:{declaration.fingerprint()}"
-        plans[id(declaration)] = ProgramObligations(
+        plans[id(declaration)] = _ProgramObligations(
             program.name, source_ref, _contract(program),
             _conditions(program),
         )
@@ -94,25 +94,25 @@ def source_obligations(function: Callable | ProgramTheorem) -> tuple[ProgramObli
     return tuple(plans.values())
 
 
-def check_program(
+def _check_program(
     function: Callable | ProgramTheorem,
-    elaborate: Callable[[str, Expr, str], ObligationEvidence],
+    elaborate: Callable[[str, Expr, str], _ObligationEvidence],
     *,
     checker: Path,
     cwd: Path,
-) -> tuple[ProgramReceipt, ...]:
+) -> tuple[_ProgramReceipt, ...]:
     """Check all VCs for a source program and its transitive callees.
 
     The shared elaborator takes a VC name, the closed source-language goal
     and the external source reference. It supplies the expected core type
     and a candidate proof for that type.
     """
-    plans = source_obligations(function)
+    plans = _source_obligations(function)
     receipts = tuple(
-        ProgramReceipt(
+        _ProgramReceipt(
             plan.source_ref,
             tuple(
-                check_obligation(
+                _check_obligation(
                     name, elaborate(name, goal, plan.source_ref),
                     checker=checker, cwd=cwd, source_ref=plan.source_ref,
                 )
@@ -121,7 +121,7 @@ def check_program(
         )
         for plan in plans
     )
-    fresh = source_obligations(function)
+    fresh = _source_obligations(function)
     if [plan.source_ref for plan in plans] != [plan.source_ref for plan in fresh]:
         raise ValueError("source binding changed during replay")
     return receipts
