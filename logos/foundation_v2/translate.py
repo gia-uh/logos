@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import re
 
 from . import wire as w
 from .logic import Logic
@@ -69,6 +70,19 @@ def _index(entries, index):
     if type(index) is not int or not 0 <= index < len(entries):
         raise TranslationError(f"out-of-scope index {index!r}")
     return index
+
+
+def _decimal(raw):
+    if len(raw) > 20_000:
+        raise TranslationError("integer literal exceeds resource limit")
+    if not re.fullmatch(r"-?[0-9]+", raw):
+        raise TranslationError("invalid signed decimal integer literal")
+    digits = raw.removeprefix("-")
+    result = 0
+    for offset in range(0, len(digits), 500):
+        chunk = digits[offset:offset + 500]
+        result = result * 10**len(chunk) + int(chunk)
+    return -result if raw.startswith("-") else result
 
 
 def _spine(term):
@@ -433,6 +447,16 @@ class LegacyTranslator:
             predicate, level = self.formula(node["context"], inner)
             premise = self.proof(node["proof"], scope)
             self._same(w.instantiate(predicate, left.term), premise.type)
+            head, arguments = _spine(predicate)
+            if head == w.global_(f"logic.Eq.{level}") and len(arguments) == 3:
+                range_, fixed, varying = arguments
+                if fixed == w.lift(w.instantiate(varying, left.term)):
+                    value = TypedTerm(w.instantiate(varying, left.term), w.lift(range_, -1), level)
+                    if premise.term == self._refl(value):
+                        function = w.lam(left.type, varying)
+                        result = self.logic.congruence(left.type, left.level, value.type, level,
+                                                       function, left.term, right, equality.term)
+                        return Proof(result, w.instantiate(predicate, right), level)
             base = premise.term
         elif tag == "symm":
             value = TypedTerm(w.var(0), w.lift(left.type), left.level)
@@ -478,7 +502,10 @@ class LegacyTranslator:
             if id_ in self._active_lemmas:
                 raise TranslationError(f"cyclic theorem reference {id_!r}")
             self._active_lemmas.add(id_)
-            self._checked_theorem(id_, records[id_]["proof"], self._statements[id_])
+            record = records[id_]
+            if id_ not in self._statements:
+                self._statements[id_] = self.formula(record["statement"], self._scope)
+            self._checked_theorem(id_, record["proof"], self._statements[id_])
             self._active_lemmas.remove(id_)
             self._checked_lemmas.add(id_)
         proposition, level = self._statements[id_]
@@ -524,7 +551,7 @@ class LegacyTranslator:
     def translate(self, bundle, *, program_ref=None):
         """Translate a decoded v1 bundle. The output still needs native replay."""
         _validate_bundle(bundle, self.term_schema, self.proof_schema, self.sort_handlers)
-        self._validate_statements(bundle)
+        provider_statements = self._validate_statements(bundle)
         self.bundle = bundle
         self._scope = Scope()
         self._domains = []
@@ -538,18 +565,23 @@ class LegacyTranslator:
             self._scope = self._scope.value(domain, level, symbol=declaration["id"])
         self._bundle_declarations("functions")
         self._statements = {}
-        for id_, entry in {**self._axioms, **self._lemmas}.items():
+        for id_, entry in self._axioms.items():
             proposition, level = self.formula(entry["statement"], self._scope)
             self._statements[id_] = proposition, level
             closed = self._close(proposition, self._domains, w.pi)
-            if id_ in self._axioms:
-                self.add(w.postulate(id_, closed, f"declared v1 custom axiom: {id_}"))
-            else:
-                # V1 validates every lemma statement but selects proof bodies
-                # only by reachability. A typed definition preserves that check.
+            self.add(w.postulate(id_, closed, f"declared v1 custom axiom: {id_}"))
+        for index, (id_, entry) in enumerate(self._lemmas.items()):
+            if id_ in provider_statements:
+                # Domain syntax can need native type checking even when a
+                # legacy lemma's proof is unreachable.
+                proposition, level = self.formula(entry["statement"], self._scope)
+                self._statements[id_] = proposition, level
                 sort = self._close(w.universe(level), self._domains, w.pi)
                 body = self._close(proposition, self._domains, w.lam)
-                self.add(w.definition(f"legacy.statement.{len(self._statements)}", sort, body))
+                name = f"legacy.statement.{index}"
+                while name in self._axioms or name in self._lemmas:
+                    name += "."
+                self.add(w.definition(name, sort, body))
         self._bundle_declarations("programs")
         target = bundle.get("name") or "legacy.target"
         occupied = self.declarations.keys() | self._lemmas.keys()
@@ -565,6 +597,7 @@ class LegacyTranslator:
         functions = {entry["id"]: entry for entry in bundle.get("functions", [])}
 
         def infer(node, bound):
+            nonlocal needs_provider
             tag = node["tag"]
             def expect(key, sort):
                 actual = infer(node[key], bound)
@@ -593,20 +626,26 @@ class LegacyTranslator:
                     if infer(arg, bound) not in {sort, None}:
                         raise TranslationError("legacy function argument sort mismatch")
                 return declaration["result"]
+            if tag == "int":
+                _decimal(node["value"])
             rule = _SORT_RULES.get(tag)
             if rule is None:
+                needs_provider = True
                 return None
             result, fields = rule
             for key, sort in fields:
                 expect(key, sort)
             return result
 
-        statements = [bundle["target"]]
-        statements.extend(entry["statement"] for key in ("custom_axioms", "lemmas")
-                          for entry in bundle[key])
-        for statement in statements:
-            if infer(statement, ()) not in {"prop", None}:
+        provider_statements = set()
+        for entry in [{"statement": bundle["target"], "id": None},
+                      *bundle["custom_axioms"], *bundle["lemmas"]]:
+            needs_provider = False
+            if infer(entry["statement"], ()) not in {"prop", None}:
                 raise TranslationError("legacy statement must be a proposition")
+            if needs_provider:
+                provider_statements.add(entry["id"])
+        return provider_statements
 
     def _bundle_declarations(self, key):
         if self.bundle.get(key):

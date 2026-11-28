@@ -268,3 +268,60 @@ def test_legacy_unit_sequence_equality_replays_with_checked_provider():
     verify_artifact(bundle(goal, proof), strict=True)
     with pytest.raises(LogosProofError, match="wrong argument count"):
         verify_artifact(bundle(goal, {**proof, "args": [zero]}), strict=True)
+
+
+@pytest.mark.parametrize("literal", ["+1", " 0", "0_0", "١"])
+def test_legacy_decimal_import_rejects_invalid_literals(literal):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    value = node("int", value=literal)
+    with pytest.raises(LogosProofError, match="invalid signed decimal integer"):
+        verify_artifact(bundle(node("eq", left=value, right=value), node("refl", term=value)))
+
+
+@pytest.mark.parametrize("op, sort, selected", [("first", "seq", "xs"), ("second", "int", "n")])
+def test_legacy_pair_projections_compute_under_universal_binders(op, sort, selected):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    xs, n = (node("symbol", id=name) for name in ("xs", "n"))
+    pair = node("value", op="pair", args=[xs, n])
+    projection = node("value", op=op, args=[pair])
+    value = node("symbol", id=selected)
+    declarations = [{"id": name, "name": name, "sort": tag}
+                    for name, tag in (("xs", "seq"), ("n", "int"))]
+    target = node("eq", left=projection, right=value)
+    verify_artifact(bundle(target, node("refl", term=value), declarations=declarations), strict=True)
+
+
+def test_open_addition_congruence_uses_checked_shared_declaration():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    a, b, c = (node("symbol", id=name) for name in ("a", "b", "c"))
+    i = node("bound", index=0)
+    original = node("add", left=a, right=c)
+    changed = node("add", left=b, right=c)
+    premise = node("eq", left=a, right=b)
+    context = node("eq", left=original, right=node("add", left=i, right=c))
+    goal = node("implies", left=premise, right=node("eq", left=original, right=changed))
+    proof = node("implies_intro", premise=premise, binder="equal", body=node(
+        "eq_subst", equality=node("hyp_ref", binder="equal"), context=context,
+        proof=node("refl", term=original),
+    ))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b", "c")]
+    receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    submitted = json.loads(receipt.artifact)
+    assert any(d["id"] == "logic.congr.0.0" and d["kind"] == "theorem"
+               for d in submitted["declarations"])
+
+
+def test_python_verification_submits_only_native_v2_bytes(monkeypatch):
+    invoke = logos.portable._checker_invoke
+    submitted = []
+
+    def record(executable, arguments, artifact=None):
+        if artifact is not None:
+            submitted.append(json.loads(artifact)["format"])
+        return invoke(executable, arguments, artifact)
+
+    monkeypatch.setattr(logos.portable, "_checker_invoke", record)
+    p = node("false")
+    goal = node("eq", left=p, right=p)
+    verify_artifact(bundle(goal, node("refl", term=p)), strict=True)
+    assert submitted == [wire.FORMAT]

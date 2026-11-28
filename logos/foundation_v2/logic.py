@@ -84,6 +84,28 @@ class Logic:
         self._add(theorem(name, type_, body))
         return app(global_(name), left, right, result, left_method, right_method, scrutinee)
 
+    def congruence(self, domain, domain_level, range_, range_level, function,
+                   left, right, equality):
+        """Use one checked theorem for substitution through a unary function."""
+        domain_eq = self.equality(domain_level)
+        range_eq = self.equality(range_level)
+        name = f"logic.congr.{domain_level}.{range_level}"
+        domains = (
+            universe(domain_level), universe(range_level), pi(var(1), var(1)),
+            var(2), var(3), app(domain_eq, var(4), var(1), var(0)),
+        )
+        lhs = app(var(3), var(2))
+        type_ = app(range_eq, var(4), lhs, app(var(3), var(1)))
+        predicate = app(range_eq, var(5), lift(lhs), app(var(4), var(0)))
+        base = app(self.constructor(range_eq, "refl"), var(4), lhs)
+        body = self.transport(var(5), domain_level, var(2), var(1), var(0),
+                              predicate, base, range_level)
+        for binder in reversed(domains):
+            type_ = pi(binder, type_)
+            body = lam(binder, body)
+        self._add(theorem(name, type_, body))
+        return app(global_(name), domain, range_, function, left, right, equality)
+
     def transport(self, domain, level, left, right, equality, predicate, proof,
                   output):
         """Transport along Eq with a predicate body under one value binder."""

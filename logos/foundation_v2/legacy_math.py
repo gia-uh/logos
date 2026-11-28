@@ -5,7 +5,8 @@ import re
 
 from . import wire as w
 from .legacy_functions import _bind_functions, _call
-from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm, _spine
+from .legacy_pairs import _pair_sort, _pair_value
+from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm, _decimal, _spine
 
 
 _OPERATIONS = {
@@ -61,7 +62,7 @@ def _literal(translator, node, scope):
     domain, level = translator.sort("int", scope)
     from .arithmetic import _int_literal
 
-    return TypedTerm(_int_literal(int(node["value"])), domain, level)
+    return TypedTerm(_int_literal(_decimal(node["value"])), domain, level)
 
 
 def _operation(translator, node, scope):
@@ -71,7 +72,9 @@ def _operation(translator, node, scope):
     return TypedTerm(w.app(require(translator, name), *args), domain, level)
 
 
-def _sequence(translator, node, scope):
+def _value(translator, node, scope):
+    if node["op"] in {"pair", "first", "second"}:
+        return _pair_value(translator, node, scope)
     name = {"empty": "nil", "singleton": "singleton", "concat": "concat", "slice": "slice"}.get(node["op"])
     if name is None:
         raise TranslationError(f"unsupported legacy term value/{node['op']}")
@@ -139,7 +142,7 @@ def _sequence_equality(translator, node, scope):
 
 
 def _is_zero(node):
-    return node["tag"] == "int" and int(node["value"]) == 0
+    return node["tag"] == "int" and _decimal(node["value"]) == 0
 
 
 def _signed_induction(translator, node, scope):
@@ -177,6 +180,8 @@ def _linear(translator, node, scope):
         raise TranslationError("no checked native linear combination without premises")
     for term in coefficients:
         coefficient = term["coefficient"]
+        if len(coefficient) > 2000:
+            raise TranslationError("linear coefficient exceeds resource limit")
         if not re.fullmatch(r"[+-]?[0-9]+(?:/[+-]?[0-9]+)?", coefficient):
             raise TranslationError("invalid legacy linear coefficient")
         numerator, _, denominator = coefficient.partition("/")
@@ -200,7 +205,7 @@ def _linear(translator, node, scope):
     if goal["tag"] == "le" and _is_zero(goal["left"]) and goal["right"]["tag"] == "add":
         successor = goal["right"]
         one = successor["right"]
-        if one["tag"] == "int" and int(one["value"]) == 1:
+        if one["tag"] == "int" and _decimal(one["value"]) == 1:
             arg = successor["left"]
             return _linear_step(translator, goal, scope, coefficients[0]["binder"],
                                 {**goal, "right": arg}, "zero_le_add_one", arg)
@@ -253,8 +258,8 @@ def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handle
                        math_registry=_registry, abstract_globals=("Int.lt",), **options):
     """Build a translator with the checked arithmetic and sequence handlers."""
     translator = LegacyTranslator(
-        sort_handlers={"int": _sort, "seq": _sort},
-        term_handlers={"int": _literal, "value": _sequence, "app": _call,
+        sort_handlers={"int": _sort, "seq": _sort, "pair": _pair_sort},
+        term_handlers={"int": _literal, "value": _value, "app": _call,
                        **dict.fromkeys(_OPERATIONS, _operation), **(term_handlers or {})},
         proof_handlers={"core_law": _law, "induction": _signed_induction, "linear": _linear,
                         **(proof_handlers or {})},
