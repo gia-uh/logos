@@ -134,7 +134,8 @@ fn rejects_invalid_proofs_and_ambiguous_output_without_a_document() {
             .unwrap()
             .contains("proof conclusion mismatch")
     );
-    let output = inspect(&["--markdown", "--json"], invalid);
+    // Option validation rejects the command before reading a proof.
+    let output = inspect(&["--markdown", "--json"], "");
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert!(
