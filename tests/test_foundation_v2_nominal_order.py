@@ -154,3 +154,38 @@ def test_nominal_nonstrict_order_representation_theorem(tmp_path, direction):
 
     assert target["type"] == _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b)))
     _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("target", ["Positive.predSucc", "Int.zeroLeNonnegative", "Int.negSuccLtZero"])
+def test_nominal_sign_lemmas(tmp_path, target):
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_zero_declarations
+
+    declarations = _required_declarations(
+        _registry() + _equality_declarations() + _magnitude_induction_declarations()
+        + _nominal_nonnegative_declarations() + _nominal_zero_declarations(), [target],
+    )
+    assert declarations[-1]["id"] == target
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("target", ["not_lt_zero_le", "zero_le_not_lt", "zero_le_add_one", "Int.inductFromZero"])
+def test_nominal_path_adapters(tmp_path, target):
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import (
+        _magnitude_induction_declarations, _signed_induction_declarations,
+    )
+    from logos.foundation_v2.arithmetic_order_dual import _zero_order_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    declarations = _required_declarations(
+        _registry() + _equality_declarations() + _magnitude_induction_declarations()
+        + _nominal_nonnegative_declarations() + _nominal_path_declarations(), [target],
+    )
+    original = {d["id"]: d for d in _signed_induction_declarations() + _zero_order_declarations()}
+    assert declarations[-1]["id"] == target
+    assert declarations[-1]["type"] == original[target]["type"]
+    _replay(tmp_path, declarations[:-1], declarations[-1])
