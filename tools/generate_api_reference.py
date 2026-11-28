@@ -40,6 +40,7 @@ METHODS = {
     "Fact": "left right",
     "Goal": "with_hyp with_statement",
     "FiniteTransitionSystem": "export_safety verify_safety replay_violation",
+    "TemporalModel": "evaluate export_claim verify_claim",
 }
 EXTENSIONS = {
     "logos.authoring": "ProofContext Fact",
@@ -275,6 +276,12 @@ def render():
     name = "FiniteTransitionSystem"
     _, node = resolve(module, name)
     lines.extend(render_entry(module, name, node))
+    lines.append("## Finite-trace temporal logic\n\n"
+                 "[Checked request and acknowledgement protocol](bounded-response.html).\n\n")
+    module = "logos.domains.temporal"
+    for name in ("Formula", "Trace", "TemporalCounterexample", "TemporalModel"):
+        _, node = resolve(module, name)
+        lines.extend(render_entry(module, name, node))
     return "".join(lines).rstrip() + "\n"
 
 

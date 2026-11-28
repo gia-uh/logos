@@ -609,15 +609,14 @@ def _checker_capabilities(executable: str) -> dict:
     return contract
 
 
-def verify_artifact(artifact: bytes) -> ProofReceipt:
+def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
     executable = _checker_executable()
 
     # The capability contract may be reused; the check below still runs for
     # every artifact, so a warm cache never becomes a cached verdict.
     _checker_capabilities(executable)
-    result = _checker_response(
-        _checker_invoke(executable, ["check", "--json", "-"], artifact), "check"
-    )
+    args = ["check", "--json", "--strict", "-"] if strict else ["check", "--json", "-"]
+    result = _checker_response(_checker_invoke(executable, args, artifact), "check")
     digest = sha256(artifact).hexdigest()
     if (
         result.get("status") != "verified"
@@ -625,6 +624,7 @@ def verify_artifact(artifact: bytes) -> ProofReceipt:
         or result.get("format") != FORMAT
         or result.get("theory") != THEORY
         or not isinstance(result.get("custom_axioms"), list)
+        or (strict and result["custom_axioms"] != [])
         or result.get("statement") != json.loads(artifact)["target"]
     ):
         raise LogosProofError("Rust logos checker returned no matching verification")
