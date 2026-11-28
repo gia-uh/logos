@@ -199,7 +199,8 @@ def test_boundary_claim_replays_the_guard_equality(tmp_path):
     assert data["target"] == "step_at_boundary"
     assert data["assumptions"] == []
     assert data["type"]["tag"] == "pi"
-    assert "x = 0" in str(step_at_boundary.statement)
+    statement = str(step_at_boundary.statement)
+    assert "Var(name='x'" in statement and "Lit(value=0)" in statement
 
 
 def test_not_equal_guard_selects_each_path(tmp_path):

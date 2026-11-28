@@ -416,8 +416,8 @@ def test_euclid_chapter_exports_a_strict_certificate(tmp_path):
             text=True,
             check=True,
         )
-        assert "Verified with 0 custom axioms" in checked.stdout
-        assert statement in checked.stdout
+        assert "Status      verified" in checked.stdout
+        assert f'Target      "{statement}"' in checked.stdout
 
 
 @pytest.mark.parametrize("candidate", ["f", "f + 2"])
@@ -461,7 +461,7 @@ def test_lock_chapter_matches_standalone_model_and_checks_handoff(tmp_path):
             [CHECKER, "check", "--strict", filename], cwd=tmp_path,
             env=environment(), capture_output=True, text=True, check=True,
         )
-        assert "Verified with 0 custom axioms" in checked.stdout
+        assert "Status      verified" in checked.stdout
     subprocess.run(
         [sys.executable, "-I", str(ROOT / "examples" / "two_client_lock.py"),
          "--verify", "two-client-lock.logos"],

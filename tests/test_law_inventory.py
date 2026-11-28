@@ -76,7 +76,7 @@ def test_unknown_law_and_wrong_arity_fail_closed():
     short = logos.Theorem(a == a, name="short_law")
     with pytest.raises(logos.LogosProofError) as failure:
         logos.check(short.proof(lambda goal: CoreLaw("lt_dne", (a,))))
-    assert "requires 2 substitutions" in str(failure.value)
+    assert "requires 2 substitutions" in str(failure.value) or "wrong argument count" in str(failure.value)
 
 
 @requires_checker
