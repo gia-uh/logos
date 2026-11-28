@@ -805,3 +805,16 @@ def test_positive_addition_has_right_zero(tmp_path):
         _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), ["Positive.addZeroRight"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_structural_signed_numeral_trichotomy(tmp_path):
+    from logos.foundation_v2.arithmetic_least import _bounded_least_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations, _signed_numeral_order_declarations
+    from logos.foundation_v2.arithmetic_numeral_order import _signed_numeral_linear_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _bounded_least_declarations() + _signed_numeral_declarations() + _signed_numeral_order_declarations()
+        + _signed_numeral_linear_declarations(), ["SignedNumeral.trichotomy"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
