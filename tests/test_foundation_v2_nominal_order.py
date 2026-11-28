@@ -429,16 +429,18 @@ def test_nominal_successor_laws(tmp_path, law):
 
 
 @pytest.mark.parametrize("direction", ["to", "from"])
-@pytest.mark.parametrize("sign", ["Natural", "Negative"])
+@pytest.mark.parametrize("sign", ["NaturalNumerals", "NegativeNumerals", "SignedNumeral"])
 def test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direction, sign):
     from logos.foundation_v2.arithmetic_equality import _equality_declarations
     from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
     from logos.foundation_v2.arithmetic_least import _bounded_least_declarations
     from logos.foundation_v2.arithmetic_order import _order_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations, _signed_numeral_order_declarations
     from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
     from logos.foundation_v2.arithmetic_order_nominal_laws import _nominal_linear_declarations
     from logos.foundation_v2.arithmetic_order_nominal_naturals import (
         _nominal_natural_order_declarations, _nominal_negative_natural_order_declarations,
+        _nominal_signed_numeral_order_declarations,
     )
     from logos.foundation_v2.arithmetic_order_nominal_step import _nominal_step_declarations
     from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
@@ -450,7 +452,9 @@ def test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direct
         + _bounded_least_declarations() + _nominal_nonnegative_declarations() + _nominal_path_declarations()
         + _nominal_linear_declarations() + _nominal_trichotomy_declarations()
         + _nominal_step_declarations() + _nominal_natural_order_declarations()
-        + _nominal_negative_natural_order_declarations(),
-        [f"Int.lt.{direction}{sign}Numerals"],
+        + _nominal_negative_natural_order_declarations()
+        + _signed_numeral_declarations() + _signed_numeral_order_declarations()
+        + _nominal_signed_numeral_order_declarations(),
+        [f"Int.lt.{direction}{sign}"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])

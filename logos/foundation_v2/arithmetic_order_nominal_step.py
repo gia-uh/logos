@@ -14,7 +14,7 @@ def _successor(a):
     return _app("Int.add", a, _ONE)
 
 
-def _lt_succ_le():
+def _cut_left():
     def result(a, b):
         return _le(_next(a), b)
 
@@ -24,8 +24,8 @@ def _lt_succ_le():
         ))
 
     return _theorem(
-        "lt_succ_le",
-        _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(_lt(a, b), _le(_successor(a), b)))),
+        "Int.lt.cutLeft",
+        _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(_lt(a, b), result(a, b)))),
         _lambda(_INT, lambda a: _lambda(_INT, lambda b: _lambda(
             _lt(a, b), lambda evidence: _cases(
                 "Int.lt", a, b, evidence, result,
@@ -35,6 +35,14 @@ def _lt_succ_le():
                 ))),
             ),
         ))),
+    )
+
+
+def _lt_succ_le():
+    return _theorem(
+        "lt_succ_le",
+        _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(_lt(a, b), _le(_successor(a), b)))),
+        _app("Int.lt.cutLeft"),
     )
 
 
@@ -188,6 +196,6 @@ def _le_lt_successor():
 
 def _nominal_step_declarations():
     return [
-        _lt_succ_le(), _lt_succ_fwd(), _le_before_successor(), _lower_upper_bound(),
+        _cut_left(), _lt_succ_le(), _lt_succ_fwd(), _le_before_successor(), _lower_upper_bound(),
         _cut_right(), _lt_add_one_le(), _le_lt_successor(), _unshift_both(),
     ]
