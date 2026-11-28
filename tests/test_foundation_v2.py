@@ -138,3 +138,27 @@ def test_existential_elimination_rejects_an_escaping_witness():
     conclude["body"]["term"] = x
     with pytest.raises(LogosProofError, match="local escapes"):
         import_artifact(bundle(target, conclude), translator=LegacyTranslator(**domain))
+
+
+def test_open_integer_order_cases_fit_native_budget():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+    a, b = (node("symbol", id=name) for name in ("a", "b"))
+    less = node("lt", left=a, right=b)
+    not_less = node("not", operand=less)
+    not_not_less = node("not", operand=not_less)
+    goal = node("implies", left=not_not_less, right=less)
+    case = node("hyp_ref", binder="case")
+    impossible = node("not_elim", negation=node("hyp_ref", binder="nn"), premise=case)
+    proof = node("implies_intro", binder="nn", premise=not_not_less, body=node(
+        "or_elim", binder="case", left=case,
+        right=node("ex_falso", proof=impossible, conclusion=less),
+        proof=node("core_law", id="lt_decidable", args=[a, b]),
+    ))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b")]
+    raw = bundle(goal, proof, declarations=declarations)
+    receipt = verify_artifact(import_artifact(raw), strict=True)
+    assert json.loads(receipt.artifact)["format"] == wire.FORMAT
+
+    proof["body"]["proof"]["args"].reverse()
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(import_artifact(bundle(goal, proof, declarations=declarations)), strict=True)

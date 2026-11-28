@@ -79,6 +79,34 @@ def _spine(term):
     return term, tuple(reversed(arguments))
 
 
+def _globals(term):
+    if term is None:
+        return set()
+    match term["tag"]:
+        case "global":
+            return {term["id"]}
+        case "pi" | "lambda":
+            return _globals(term["domain"]) | _globals(term["body"])
+        case "app":
+            return _globals(term["function"]) | _globals(term["argument"])
+        case _:
+            return set()
+
+
+def _abstract(term, names, depth=0):
+    match term["tag"]:
+        case "global" if term["id"] in names:
+            return w.var(depth + len(names) - names.index(term["id"]) - 1)
+        case "pi" | "lambda":
+            return {**term, "domain": _abstract(term["domain"], names, depth),
+                    "body": _abstract(term["body"], names, depth + 1)}
+        case "app":
+            return w.app(_abstract(term["function"], names, depth),
+                         _abstract(term["argument"], names, depth))
+        case _:
+            return term
+
+
 def _family(term, name, arity):
     head, arguments = _spine(term)
     if (head["tag"] != "global" or not head["id"].startswith(f"logic.{name}.")
@@ -95,13 +123,15 @@ class LegacyTranslator:
     """Single-artifact elaborator with explicit domain handler maps."""
 
     def __init__(self, *, sort_handlers=None, term_handlers=None, proof_handlers=None,
-                 bundle_handlers=None, term_schema=None, proof_schema=None):
+                 bundle_handlers=None, term_schema=None, proof_schema=None,
+                 abstract_globals=()):
         self.sort_handlers = dict(sort_handlers or {})
         self.term_handlers = dict(term_handlers or {})
         self.proof_handlers = dict(proof_handlers or {})
         self.term_schema = {**_TERM_FIELDS, **(term_schema or {})}
         self.proof_schema = {**_PROOF_FIELDS, **(proof_schema or {})}
         self.bundle_handlers = dict(bundle_handlers or {})
+        self.abstract_globals = frozenset(abstract_globals)
         self.declarations = {}
         self._sort_levels = [(w.universe(0), 1)]
         self.logic = Logic(self.add)
@@ -319,9 +349,8 @@ class LegacyTranslator:
                 left = self._hypothesis(node["left"], node["binder"], a, al, scope)
                 right = self._hypothesis(node["right"], node["binder"], b, bl, scope)
                 self._same(left.type, right.type)
-                motive = self._constant_motive(left.type, proof.type)
-                result = self.logic.eliminate(family, left.level, a, b, motive,
-                                              left.term, right.term, proof.term)
+                result = self.logic.cases(a, b, left.type, left.term, right.term,
+                                          proof.term, al, bl, left.level)
                 return Proof(result, left.type, left.level)
             case "refl":
                 value = self.term(node["term"], scope)
@@ -458,12 +487,38 @@ class LegacyTranslator:
         return Proof(w.app(w.global_(id_), *arguments),
                      w.lift(proposition, scope.depth - self._scope.depth), level)
 
+    def _abstract_proof(self, type_, body):
+        # A theorem checked with neutral parameters avoids repeatedly unfolding
+        # the same arithmetic operations while checking its logical proof.
+        used = _globals(type_) | _globals(body)
+        selected = set(self.abstract_globals & used)
+        if not selected:
+            return body
+        parameters = {}
+        for id_, declaration in self.declarations.items():
+            type_dependencies = _globals(declaration.get("type"))
+            if id_ in used and (id_ in selected or type_dependencies & parameters.keys()):
+                parameters[id_] = declaration["type"]
+        if not parameters:
+            return body
+        names = tuple(parameters)
+        helper_type = _abstract(type_, names)
+        helper_body = _abstract(body, names)
+        for index in range(len(names) - 1, -1, -1):
+            domain = _abstract(parameters[names[index]], names[:index])
+            helper_type = w.pi(domain, helper_type)
+            helper_body = w.lam(domain, helper_body)
+        name = f"logic.checked.{len(self.declarations)}"
+        helper = self.add(w.theorem(name, helper_type, helper_body))
+        return w.app(helper, *(w.global_(id_) for id_ in names))
+
     def _checked_theorem(self, id_, node, statement):
         proposition, _ = statement
         proof = self.proof(node, self._scope)
         self._same(proposition, proof.type)
-        self.add(w.theorem(id_, self._close(proposition, self._domains, w.pi),
-                           self._close(proof.term, self._domains, w.lam)))
+        type_ = self._close(proposition, self._domains, w.pi)
+        body = self._close(proof.term, self._domains, w.lam)
+        self.add(w.theorem(id_, type_, self._abstract_proof(type_, body)))
 
     def translate(self, bundle, *, program_ref=None):
         """Translate a decoded v1 bundle. The output still needs native replay."""

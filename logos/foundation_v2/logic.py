@@ -1,5 +1,5 @@
 """Predicative logical families with kernel-generated eliminators."""
-from .wire import app, global_, inductive, lam, lift, pi, universe, var
+from .wire import app, global_, inductive, lam, lift, pi, theorem, universe, var
 
 
 class Logic:
@@ -64,6 +64,25 @@ class Logic:
         if entry not in eliminators:
             eliminators.append(entry)
         return app(global_(id_), *arguments)
+
+    def cases(self, left, right, result, left_method, right_method, scrutinee,
+              left_level, right_level, output):
+        """Eliminate a disjunction into a fixed result type."""
+        family = self.pair(left_level, right_level, sum_=True)
+        name = f"logic.Or.cases.{left_level}.{right_level}.{output}"
+        domains = (
+            universe(left_level), universe(right_level), universe(output),
+            pi(var(2), var(1)), pi(var(2), var(2)), app(family, var(4), var(3)),
+        )
+        type_ = var(3)
+        motive = lam(app(family, var(5), var(4)), var(4))
+        body = self.eliminate(family, output, var(5), var(4), motive,
+                              var(2), var(1), var(0))
+        for domain in reversed(domains):
+            type_ = pi(domain, type_)
+            body = lam(domain, body)
+        self._add(theorem(name, type_, body))
+        return app(global_(name), left, right, result, left_method, right_method, scrutinee)
 
     def transport(self, domain, level, left, right, equality, predicate, proof,
                   output):

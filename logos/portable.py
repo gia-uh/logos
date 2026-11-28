@@ -649,10 +649,10 @@ def _decode_artifact(artifact: bytes):
 
 def import_artifact(artifact: bytes, *, translator=None, program_ref=None) -> bytes:
     """Elaborate legacy v1 evidence to v2 bytes for independent native replay."""
-    from logos.foundation_v2.translate import LegacyTranslator
+    from logos.foundation_v2.legacy_math import legacy_translator
 
     try:
-        elaborator = LegacyTranslator() if translator is None else translator
+        elaborator = legacy_translator() if translator is None else translator
         return elaborator.translate(_decode_artifact(artifact), program_ref=program_ref)
     except (TypeError, ValueError, KeyError, RecursionError) as error:
         raise LogosProofError(f"could not elaborate v1 proof: {error}") from error
