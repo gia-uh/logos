@@ -1,7 +1,7 @@
 """Induction on compact magnitudes via a checked natural representation bridge."""
 
 from .arithmetic import (
-    _NAT, _ZERO, _app, _arrow, _inductive, _lambda, _nat_literal, _pi, _succ, _theorem, _universe,
+    _NAT, _ZERO, _app, _arrow, _global, _inductive, _lambda, _nat_literal, _pi, _succ, _theorem, _universe,
 )
 from .arithmetic_compact import (
     _DIGIT, _INT, _MAGNITUDE, _POSITIVE, _curried_definition, _digit,
@@ -281,3 +281,57 @@ def _int_induction_from_zero():
 
 def _signed_induction_declarations():
     return [*_magnitude_induction_declarations(), _int_induction_from_zero()]
+
+
+def _compact_numerals_injective():
+
+    def premise(a, b):
+        return _eq(_MAGNITUDE, _from_nat(a), _from_nat(b))
+
+    def result(a, b):
+        return _arrow(premise(a, b), _eq(_NAT, a, b))
+
+    def motive(a):
+        return _pi(_NAT, lambda b: result(a, b))
+
+    def at_zero(b):
+        return _nat_induct(
+            lambda n: result(_ZERO, n),
+            _lambda(premise(_ZERO, _ZERO), lambda _: _refl(_NAT, _ZERO)),
+            lambda n, _: _lambda(premise(_ZERO, _succ(n)), lambda equality: _app(
+                "logic.False.elim.0", _lambda(_global("logic.False"), lambda _: _eq(_NAT, _ZERO, _succ(n))),
+                _app("Magnitude.zeroNotSucc", _from_nat(n), equality),
+            )),
+            b,
+        )
+
+    def at_successor(a, ih):
+        left = _succ(a)
+
+        def zero_case(equality):
+            return _app(
+                "logic.False.elim.0", _lambda(_global("logic.False"), lambda _: _eq(_NAT, left, _ZERO)),
+                _app("Magnitude.zeroNotSucc", _from_nat(a), _app(
+                    "Magnitude.eqSymm", _from_nat(left), _from_nat(_ZERO), equality,
+                )),
+            )
+
+        def nonzero_case(b, equality):
+            smaller = _app(
+                ih, b, _app("Magnitude.succInjective", _from_nat(a), _from_nat(b), equality),
+            )
+            return _transport(
+                _NAT, a, b, smaller, lambda n: _eq(_NAT, left, _succ(n)), _refl(_NAT, left),
+            )
+
+        return _lambda(_NAT, lambda b: _nat_induct(
+            lambda n: result(left, n),
+            _lambda(premise(left, _ZERO), zero_case),
+            lambda n, _: _lambda(premise(left, _succ(n)), lambda equality: nonzero_case(n, equality)),
+            b,
+        ))
+
+    return _theorem(
+        "Magnitude.fromNatInjective", _pi(_NAT, motive),
+        _lambda(_NAT, lambda a: _nat_induct(motive, _lambda(_NAT, at_zero), at_successor, a)),
+    )

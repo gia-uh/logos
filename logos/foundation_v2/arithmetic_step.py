@@ -184,3 +184,74 @@ def _step_declarations():
         _step_inverse("Int.predSucc", "Int.pred", "Int.succ", carry_on_negative=True),
         _step_inverse("Int.succPred", "Int.succ", "Int.pred", carry_on_negative=False),
     ]
+
+
+def _magnitude_successor_injective():
+    from .arithmetic import _arrow
+
+    def succ(m):
+        return _app("Magnitude.succ", m)
+
+    def pred(m):
+        return _app("Magnitude.pred", m)
+
+    def premise(a, b):
+        return _eq(_MAGNITUDE, succ(a), succ(b))
+
+    def proof(a, b, equality):
+        at_a = _app("Magnitude.predSucc", a)
+        to_b = _transport(
+            _MAGNITUDE, succ(a), succ(b), equality,
+            lambda each: _eq(_MAGNITUDE, pred(each), a), at_a,
+        )
+        left = _app("Magnitude.eqSymm", pred(succ(b)), a, to_b)
+        return _transport(
+            _MAGNITUDE, pred(succ(b)), b, _app("Magnitude.predSucc", b),
+            lambda value: _eq(_MAGNITUDE, a, value), left,
+        )
+
+    return _theorem(
+        "Magnitude.succInjective",
+        _pi(_MAGNITUDE, lambda a: _pi(_MAGNITUDE, lambda b: _arrow(premise(a, b), _eq(_MAGNITUDE, a, b)))),
+        _lambda(_MAGNITUDE, lambda a: _lambda(_MAGNITUDE, lambda b: _lambda(
+            premise(a, b), lambda equality: proof(a, b, equality),
+        ))),
+    )
+
+
+def _magnitude_zero_not_successor():
+    from .arithmetic import _arrow, _global, _universe
+
+    zero = _magnitude_literal(0)
+    unit = _global("Order.unit")
+    false = _global("logic.False")
+
+    def succ(m):
+        return _app("Magnitude.succ", m)
+
+    def discriminator(m):
+        universe = _universe()
+        return _app(
+            "Magnitude.rec1", _lambda(_MAGNITUDE, lambda _: universe),
+            unit, _lambda(_POSITIVE, lambda _: false), m,
+        )
+
+    def claim(m):
+        return _arrow(_eq(_MAGNITUDE, zero, succ(m)), false)
+
+    def reject(m):
+        return _lambda(_eq(_MAGNITUDE, zero, succ(m)), lambda impossible: _transport(
+            _MAGNITUDE, zero, succ(m), impossible, discriminator, _app("Order.tt"),
+        ))
+
+    return _theorem(
+        "Magnitude.zeroNotSucc", _pi(_MAGNITUDE, claim),
+        _lambda(_MAGNITUDE, lambda m: _app(
+            "Magnitude.rec0", _lambda(_MAGNITUDE, claim),
+            reject(zero), _lambda(_POSITIVE, lambda p: reject(_positive(p))), m,
+        )),
+    )
+
+
+def _magnitude_step_injectivity_declarations():
+    return [_magnitude_successor_injective(), _magnitude_zero_not_successor()]

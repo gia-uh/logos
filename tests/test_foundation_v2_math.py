@@ -691,3 +691,29 @@ def test_sequence_concat_length_at_right_singleton(tmp_path):
         ["Seq.concatLengthRightSingleton"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("root", ["Magnitude.succInjective", "Magnitude.zeroNotSucc"])
+def test_compact_natural_successor_is_injective_and_disjoint(tmp_path, root):
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_step import _magnitude_step_injectivity_declarations, _step_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _step_declarations()
+        + _magnitude_step_injectivity_declarations(), [root],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_compact_numerals_reflect_natural_equality(tmp_path):
+    from logos.foundation_v2.arithmetic_induction import _compact_numerals_injective, _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_step import _magnitude_step_injectivity_declarations, _step_declarations
+
+    target = _compact_numerals_injective()
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _step_declarations()
+        + _magnitude_step_injectivity_declarations() + [target], [target["id"]],
+    )
+    _replay(tmp_path, declarations[:-1], target)
