@@ -189,3 +189,84 @@ def test_nominal_path_adapters(tmp_path, target):
     assert declarations[-1]["id"] == target
     assert declarations[-1]["type"] == original[target]["type"]
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("law,first,second,result", [
+    ("lt_trans", "lt", "lt", "lt"),
+    ("le_lt_trans", "le", "lt", "lt"),
+    ("lt_le_trans", "lt", "le", "lt"),
+    ("le_trans", "le", "le", "le"),
+])
+def test_nominal_universal_transitivity(tmp_path, law, first, second, result):
+    from logos.foundation_v2.arithmetic_order_nominal_laws import _nominal_linear_declarations
+
+    declarations = _required_declarations(_registry() + _nominal_linear_declarations(), [law])
+    expected = _pi(_INT, lambda a: _pi(_INT, lambda b: _pi(_INT, lambda c: _arrow(
+        _app(f"Int.{first}", a, b), _arrow(_app(f"Int.{second}", b, c), _app(f"Int.{result}", a, c)),
+    ))))
+    assert declarations[-1]["id"] == law
+    assert declarations[-1]["type"] == expected
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("law", ["sorted_lower", "sorted_upper"])
+def test_nominal_sorted_cut_is_universal(tmp_path, law):
+    from logos.foundation_v2.arithmetic_order_nominal_laws import _nominal_linear_declarations
+    from logos.foundation_v2.sequence import _SEQ, _sequence_declarations
+    from logos.foundation_v2.sequence_nominal_laws import _nominal_sorted_declarations
+
+    declarations = _required_declarations(
+        _registry() + _nominal_linear_declarations() + _sequence_declarations()
+        + _nominal_sorted_declarations(), [law],
+    )
+
+    def claim(xs, i, j, t):
+        lo = _app("Seq.nth", xs, i)
+        hi = _app("Seq.nth", xs, j)
+        if law == "sorted_lower":
+            premise, conclusion = _app("Int.lt", hi, t), _app("Int.lt", lo, t)
+        else:
+            premise, conclusion = _app("Int.lt", t, lo), _app("Int.lt", t, hi)
+        return _arrow(_app("Seq.sorted", xs), _arrow(
+            _app("Int.le", _int_literal(0), i),
+            _arrow(_app("Int.le", i, j), _arrow(
+                _app("Int.lt", j, _app("Seq.len", xs)), _arrow(premise, conclusion),
+            )),
+        ))
+
+    expected = _pi(_SEQ, lambda xs: _pi(_INT, lambda i: _pi(
+        _INT, lambda j: _pi(_INT, lambda t: claim(xs, i, j, t)),
+    )))
+    assert declarations[-1]["id"] == law
+    assert declarations[-1]["type"] == expected
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("symbol,nominal,computational", [
+    ("Int.lt.fromComputationalZero", "Int.lt", "Int.computationalLt"),
+    ("Int.lt.toComputationalZero", "Int.lt", "Int.computationalLt"),
+    ("Int.le.fromComputationalZero", "Int.le", "Int.computationalLe"),
+    ("Int.le.toComputationalZero", "Int.le", "Int.computationalLe"),
+])
+def test_nominal_computational_equivalence_at_zero(tmp_path, symbol, nominal, computational):
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_bridge import _nominal_zero_bridge_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    declarations = _required_declarations(
+        _registry() + _equality_declarations() + _magnitude_induction_declarations()
+        + _nominal_nonnegative_declarations() + _nominal_path_declarations()
+        + _nominal_zero_bridge_declarations(), [symbol],
+    )
+    zero = _int_literal(0)
+
+    def claim(n):
+        args = (n, zero) if nominal == "Int.lt" else (zero, n)
+        old, new = _app(computational, *args), _app(nominal, *args)
+        return _arrow(old, new) if ".from" in symbol else _arrow(new, old)
+
+    assert declarations[-1]["id"] == symbol
+    assert declarations[-1]["type"] == _pi(_INT, claim)
+    _replay(tmp_path, declarations[:-1], declarations[-1])
