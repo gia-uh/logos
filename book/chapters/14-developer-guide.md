@@ -42,9 +42,9 @@ Proof terms live in `logos.proofs`. `logos.kernel.infer` computes a term's state
 
 ### Encode, replay, and read the proof
 
-`logos.portable` encodes declarations, the target, dependencies and proof terms in a JSON certificate with format `logos-proof-v1` and theory `logos-core-v1`. The application becomes an `implies_elim` node.
+`logos.portable` translates the authored evidence to a `logos-proof-v2` certificate. The application becomes a function application in the native proof term. The certificate carries the target and its checked declarations.
 
-`checker/src/syntax.rs` defines the Rust statement syntax and its sorts, including propositions, integers and integer sequences. `checker/src/lib.rs` defines evidence and replays it. For `implies_elim`, Rust infers each child's statement in scope, checks that the argument establishes the antecedent, and returns the consequent. It enforces hypothesis scope and quantifier and witness freshness, then compares the inferred conclusion with the target. Induction checks the base and step against the induction schema. A `core_law` step instantiates a checker-owned schema with sorted arguments. Arithmetic evidence is checked, for example by verifying the supplied coefficients of a linear combination with exact arithmetic. Program evidence has its own recomputed obligations.
+The foundation checker in `checker/src/foundation/` infers the function type, checks the argument against its domain and substitutes the argument into the result type. It checks binder scope and compares the inferred conclusion with the target. Python translates archived induction and arithmetic evidence through checked declarations, preserving the premises carried by the evidence.
 
 The verifier reports the custom axioms used by the derivation, including through its dependencies. `logos check --strict` refuses a proof that verifies with a custom axiom. An unused declaration adds no dependency. The local premises of `compose` are discharged by implication introduction, so it uses zero custom axioms.
 
@@ -54,9 +54,9 @@ certificate = Path("compose.logos")
 receipt = logos.export_proof(compose, certificate)
 assert certificate.read_bytes() == receipt.artifact
 reading = compose.inspect()
-assert "Uses zero custom axioms." in reading
-assert "The first implication supplies Q for the second." in reading
-print("compose: Rust replay verified and the checked reading includes the note")
+assert "## Reachable postulates\n\nNone." in reading
+assert '"compose"' in reading
+print("compose: Rust replay verified with zero reachable postulates")
 ```
 
 ::: proof
@@ -65,13 +65,27 @@ print(reading)
 ```
 :::
 
-Python records a `ProofReceipt` after the Rust response matches the target, format, theory and SHA-256 of the submitted bytes. Export writes those exact bytes. The digest identifies the artifact, and successful replay establishes its judgment. `inspect()` requires a current receipt and asks Rust to replay its artifact and render the checked trace. Read the derived `Q` in the scope that contains `given_p`, then read the final universally quantified implication. The theorem and proof docstrings supply the author's claim and strategy. `p.note` annotates the last derived fact. All three travel as author commentary and contribute no inference. The checked conclusion comes from the evidence.
+Python records a `ProofReceipt` after the Rust response matches the submitted certificate’s identity and target. Export writes those exact bytes. The SHA-256 identifies the artifact. `inspect()` requires a current receipt and asks Rust to replay its artifact. The reading gives the target’s native type and reachable postulates. Docstrings and `p.note` explain the authored proof in the Python source.
 
 Send `compose.logos` to another reader with a compatible Rust executable. These commands run offline with only that executable and the file. Keep the certificate alongside the Markdown so the recipient can replay it.
 
 ```bash
 logos check --strict compose.logos
-logos inspect --markdown --strict compose.logos > compose.md
+logos inspect --json --strict compose.logos > compose.json
+```
+
+Use the installed Python frontend to produce Markdown or translate an archived `logos-proof-v1` certificate. The frontend checks the resulting v2 certificate with the native verifier.
+
+```bash
+python -m logos inspect --strict compose.logos > compose.md
+python -m logos author --strict archive-v1.logos archive-v2.logos
+logos check --json --strict archive-v2.logos
+```
+
+Python can inspect a detached program receipt by checking its archived obligations. Use the decorated function’s `verify(path)` to revalidate the live source, its declarations and the exact obligations in the receipt. The supported legacy `first_or_zero` archive takes its trusted source explicitly.
+
+```bash
+python -m logos check --strict --source declarative_calls.py:first_or_zero first_or_zero-v1.logos
 ```
 
 ### Mix manual steps with tactics and domains
@@ -458,7 +472,7 @@ logos.check(common_point_by_tactic.proof(
 print("common_point_by_tactic:", common_point_by_tactic.certified)
 logos.export_proof(common_point_by_tactic, "intervals.logos")
 tactic_reading = common_point_by_tactic.inspect()
-print("zero custom axioms:", "Uses zero custom axioms." in tactic_reading)
+print("zero reachable postulates:", "## Reachable postulates\n\nNone." in tactic_reading)
 print("certificate: intervals.logos")
 ```
 
@@ -547,23 +561,18 @@ python -m pytest -q tests/test_intervals.py tests/test_developer_guide.py
 
 The important assertions are not the printed `True` values. They are:
 
-- every lemma's inspection says `Uses zero custom axioms`;
+- every lemma's inspection lists zero reachable postulates;
 - the exported certificate exits 0 under `logos check --strict`;
 - a missing order fact fails with `interval: no linear certificate for`;
 - a negated overlap fails with `interval: expected an overlap after unfolding`;
-- the JSON trace contains a `linear` step, so the proof really used the checked certificate.
+- the authored evidence contains a `linear` step with the selected premises and coefficients.
 
 The insufficient-bound mutation fails during Python proof construction.
-To test Rust directly, the replay test changes one coefficient in the
-exported working tactic proof and runs `logos check --strict` on both
-files. Rust accepts the original and rejects the changed combination.
+The replay test also changes one coefficient in the archived tactic evidence. The Python importer rejects the changed combination. The exported v2 proof replays in Rust with the exact theorem and zero reachable postulates.
 
 ## Replay it without Python
 
-In the checked reading below, follow step 18 back to steps 5 and 17.
-These are the two bound hypotheses named `__interval_5ll` and
-`__interval_5rr` in the certificate. Step 39 checks the other chain
-and step 44 joins the two results after their local bindings close.
+The checked reading below gives the native theorem type and its reachable postulates. The authored tactic names the two bound hypotheses `__interval_5ll` and `__interval_5rr` for the first inequality.
 
 ::: proof
 ```python {run continue echo=false}
@@ -575,12 +584,12 @@ The recipient needs only the Rust executable and the file. No Python, no module,
 
 ```bash
 logos check --strict intervals.logos
-logos inspect --markdown --strict intervals.logos > intervals.md
+logos inspect --json --strict intervals.logos > intervals.json
 ```
 
-The first command prints the verified statement and `Verified with 0 custom axioms`; the second writes a Markdown derivation from the checked trace. The `--strict` flag is meaningful because the proof uses no custom axioms. A theorem with discharged premises can verify and exit 0. A proof that depends on a custom axiom exits 3 under strict policy. The file's SHA-256 identifies the exact bytes, and the format and theory IDs are `logos-proof-v1` and `logos-core-v1`.
+The first command prints the verified target and native type. The second writes the checked judgment as JSON, including an empty `assumptions` list. A proof with reachable postulates exits 3 under strict policy. The file uses the `logos-proof-v2` format.
 
-The extension did not change either ID. A recipient with an older binary can still replay an older certificate, and this certificate replays on a binary that predates the interval module because the module produced only existing evidence tags.
+The native executable needs support for `logos-proof-v2`. Use `python -m logos inspect --strict intervals.logos` for the Markdown rendering.
 
 ## Where should a change live?
 

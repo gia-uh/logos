@@ -61,8 +61,12 @@ def _sequence_law(translator, node, scope, require):
         raise TranslationError(f"wrong argument count for legacy {name}")
     syntax = _sequence_claim(name, args)
     claim, level = translator.formula(syntax, scope)
+
     def singleton(term):
         return term["tag"] == "value" and term["op"] == "singleton" and len(term["args"]) == 1
+
+    def zero(term):
+        return term["tag"] == "int" and _decimal(term["value"]) == 0
 
     def has_root(id_):
         return any(item["id"] == id_ for item in translator.math_registry())
@@ -73,13 +77,16 @@ def _sequence_law(translator, node, scope, require):
             name, args = "Seq.concatLengthRightSingleton", [left, right["args"][0]]
         elif singleton(left) and has_root("Seq.concatLengthLeftSingleton"):
             name, args = "Seq.concatLengthLeftSingleton", [left["args"][0], right]
-    elif (name == "seq_concat_left_at" and args[2]["tag"] == "int"
-          and _decimal(args[2]["value"]) == 0 and has_root("Seq.concatLeftAtZero")):
+    elif name == "seq_concat_left_at" and zero(args[2]) and has_root("Seq.concatLeftAtZero"):
         name, args = "Seq.concatLeftAtZero", args[:2]
-    elif name == "seq_concat_right_at" and args[2]["tag"] == "int" and _decimal(args[2]["value"]) == 0:
+    elif name == "seq_concat_right_at" and zero(args[2]):
         premise, _ = translator.formula(syntax["left"], scope)
         left, right = (translator.term(arg, scope).term for arg in args[:2])
         equation = w.app(require(translator, "Seq.concatNthBoundary"), left, right)
         return Proof(w.lam(premise, w.lift(equation)), claim, level)
+    elif name == "seq_slice_len":
+        xs, lower, upper = args
+        if zero(lower) and upper == {"tag": "len", "seq": xs} and has_root("Seq.sliceLengthWhole"):
+            name, args = "Seq.sliceLengthWhole", [xs]
     values = [translator.term(arg, scope).term for arg in args]
     return Proof(w.app(require(translator, name), *values), claim, level)

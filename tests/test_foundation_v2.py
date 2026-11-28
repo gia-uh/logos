@@ -216,22 +216,30 @@ def test_public_cli_imports_and_exports_v2(tmp_path):
     subprocess.run([*cli, "author", str(source), str(destination)], check=True, capture_output=True)
     assert destination.read_bytes() == artifact
     for path in (source, destination):
-        result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True)
-        assert result.returncode == 3
+        with pytest.raises(LogosProofError) as failure:
+            logos.portable.inspect_artifact(path.read_bytes(), strict=True)
+        assert failure.value.details["exit_code"] == 3
+        for command in ("check", "inspect"):
+            result = subprocess.run([*cli, command, "--strict", str(path)], capture_output=True)
+            assert result.returncode == 3
+            assert not result.stdout
 
 
 def test_public_program_receipt_replays_through_generic_entry_points(tmp_path):
     import subprocess
     import sys
 
-    pytest.importorskip("logos.foundation_v2.receipts_program")
-    from book.examples.declarative_calls import first
+    from logos.__main__ import _explicit_source
 
-    assert logos.check(first, strict=True) is first
+    pytest.importorskip("logos.foundation_v2.receipts_program")
+
+    source = Path(__file__).resolve().parents[1] / "book/examples/declarative_calls.py"
     path = tmp_path / "first.logos"
-    receipt = logos.export_proof(first, path)
+    with _explicit_source(f"{source}:first") as first:
+        assert logos.check(first, strict=True) is first
+        receipt = logos.export_proof(first, path)
+        assert first.verify(path) == receipt
     assert verify_artifact(path.read_bytes(), strict=True) == receipt
-    assert first.verify(path) == receipt
     assert "does not revalidate live source" in logos.portable.inspect_artifact(path.read_bytes())
     cli = [sys.executable, "-m", "logos"]
     result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True, check=True)
@@ -622,6 +630,30 @@ def test_legacy_concat_left_singleton_length_checks_the_full_equation():
     receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
     submitted = json.loads(receipt.artifact)
     assert "Seq.concatLengthLeftSingleton" not in {item["id"] for item in submitted["declarations"]}
+
+
+def test_legacy_whole_slice_preserves_the_archived_guards_and_bounds():
+    provider = pytest.importorskip("logos.foundation_v2.sequence_structural_laws")
+    if not any(item["id"] == "Seq.sliceLengthWhole"
+               for item in provider._sequence_structural_law_declarations()):
+        pytest.skip("requires the checked whole-slice law")
+    xs = node("symbol", id="xs")
+    zero = node("int", value="0")
+    size = node("len", seq=xs)
+    original = node("and", left=node("le", left=zero, right=zero),
+                    right=node("le", left=zero, right=size))
+    guards = node("and", left=original, right=node("le", left=size, right=size))
+    sliced = node("value", op="slice", args=[xs, zero, size])
+    length = node("eq", left=node("len", seq=sliced), right=node("sub", left=size, right=zero))
+    goal = node("implies", left=guards, right=length)
+    proof = node("core_law", id="seq_slice_len", args=[xs, zero, size])
+    declarations = [{"id": "xs", "name": "xs", "sort": "seq"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    with pytest.raises(LogosProofError, match="different logical constructors"):
+        verify_artifact(bundle(length, proof, declarations=declarations), strict=True)
+    proof["args"][1] = node("int", value="1")
+    with pytest.raises(LogosProofError, match="seq_slice_len|type mismatch"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
 
 
 def test_linear_reuses_a_premise_after_normalizing_the_closed_endpoint():

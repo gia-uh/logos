@@ -743,12 +743,12 @@ def verify_artifact(artifact: bytes, *, strict: bool = False, source=None) -> Pr
     return ProofReceipt(artifact, sha256(artifact).hexdigest())
 
 
-def inspect_artifact(artifact: bytes, *, source=None) -> str:
+def inspect_artifact(artifact: bytes, *, strict: bool = False, source=None) -> str:
     """Recheck and render the native judgment, checked type and dependencies."""
     if source is not None:
-        receipt = verify_artifact(artifact, source=source)
+        receipt = verify_artifact(artifact, strict=strict, source=source)
         return ("The Python frontend revalidated the supplied source and its obligations.\n\n"
-                + inspect_artifact(receipt.artifact))
+                + inspect_artifact(receipt.artifact, strict=strict))
     data = _decode_artifact(artifact)
     if data.get("format") == _PROGRAM_RECEIPT_FORMAT:
         from logos.foundation_v2.receipts_program import _inspect_program_receipt
@@ -757,7 +757,7 @@ def inspect_artifact(artifact: bytes, *, source=None) -> str:
     artifact, data = _foundation_bytes(artifact, data)
     executable = _checker_executable()
     judgment = _foundation_judgment(executable, _checker_capabilities(executable),
-                                    artifact, data, operation="inspect")
+                                    artifact, data, operation="inspect", strict=strict)
     lines = ["# Checked foundation proof", "", "## Theorem", "",
              "`" + json.dumps(judgment["target"], ensure_ascii=True) + "`",
              "", "```json", json.dumps(judgment["type"], indent=2), "```", "",
