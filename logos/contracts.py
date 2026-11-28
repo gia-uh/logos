@@ -275,6 +275,81 @@ class ProgramTheorem(Theorem):
         self.program.obligations = build_program_obligations(self.program)
         return ProgramRef(self.program, statement)
 
+    def _verify_program(self, artifact=None):
+        """Check every regenerated VC and keep the receipt, not a program proof.
+
+        The v2 checker checks each actual verification condition and reports
+        the source reference as opaque metadata; it never claims to check the
+        source program or its contract from the reference. A program receipt
+        is therefore the honest portable artifact for this theorem.
+        """
+        from logos.foundation_v2.receipts_program import _verify_bound_program
+        from logos.proofs import ProofSearchError
+
+        self._revalidate()
+        try:
+            receipt, programs = _verify_bound_program(self, artifact=artifact)
+        except (ProofSearchError, ValueError) as error:
+            raise LogosContractError(
+                f"contract of {self.name!r} does not hold: {error}"
+            ) from error
+        self.program.obligations = {
+            item.name: item for item in programs[-1].obligations
+        }
+        self._receipt = receipt
+        self._checked_artifact = receipt.artifact
+        return receipt
+
+    def check(self, **options):
+        from logos.theorem import FOUNDATION_FORMAT
+
+        if options.get("format", FOUNDATION_FORMAT) != FOUNDATION_FORMAT:
+            raise LogosProofError("select program proof checking through its domain provider")
+        if options.get("translator_factory") is not None:
+            raise LogosProofError("select program proof checking through its domain provider")
+        self._verify_program()
+        return self
+
+    def verify(self, path):
+        """Replay a stored program receipt against the current source."""
+        return self._verify_program(Path(path).read_bytes())
+
+    @property
+    def receipt(self):
+        from logos.foundation_v2.receipts_program import _read_program_receipt
+        from logos.foundation_v2.programs import _source_obligations
+
+        receipt = self._receipt
+        if receipt is None:
+            return None
+        try:
+            self._revalidate()
+            current = [plan.source_ref for plan in _source_obligations(self)]
+            recorded = [
+                program["source_ref"] for program in _read_program_receipt(receipt.artifact)
+            ]
+        except (LogosContractError, LogosProofError, TypeError, ValueError, RecursionError):
+            self._receipt = None
+            return None
+        if current != recorded:
+            self._receipt = None
+        return self._receipt
+
+    def inspect(self):
+        from logos.foundation_v2.receipts_program import _inspect_program_receipt
+
+        receipt = self.receipt
+        if receipt is None:
+            raise LogosProofError(
+                f"Theorem '{self.name}' has no current Rust verification; call logos.check first"
+            )
+        markdown = _inspect_program_receipt(receipt.artifact, source_revalidated=True)
+        if self.receipt is None:
+            raise LogosProofError(
+                f"Theorem '{self.name}' changed during inspection; call logos.check again"
+            )
+        return markdown
+
     def _program_evidence(self, goal):
         return self._run_proof(goal.statement)
 

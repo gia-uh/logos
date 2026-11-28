@@ -20,7 +20,7 @@ import pytest
 
 import logos
 from logos.contracts import LogosContractError
-from logos.portable import LogosProofError
+from logos.portable import LogosProofError, verify_artifact
 
 ROOT = Path(__file__).resolve().parents[1]
 CALLS = ROOT / "book" / "examples" / "declarative_calls.py"
@@ -71,10 +71,18 @@ def test_the_small_example_checks_and_replays_strictly(tmp_path):
         "exact_first_or_zero",
     ]
     certificate = tmp_path / "first_or_zero.logos"
-    logos.export_proof(module.first_or_zero, certificate)
-    result = check_strict(certificate)
+    receipt = logos.export_proof(module.first_or_zero, certificate)
+    assert json.loads(receipt.artifact)["format"] == "logos-program-receipt-v2"
+    assert module.first_or_zero.verify(certificate) == receipt
+    result = subprocess.run(
+        [sys.executable, "-m", "logos", "check", "--strict", str(certificate)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert result.returncode == 0, result.stderr
-    assert "Verified with 0 custom axioms" in result.stdout
+    assert "verified archived obligations" in result.stdout
+    assert "live source was not revalidated" in result.stdout
 
 
 def test_the_decorator_returns_the_original_function():
@@ -195,60 +203,55 @@ def test_forged_missing_mismatched_and_cyclic_callees_are_rejected(tmp_path):
     certificate = tmp_path / "caller.logos"
     logos.export_proof(module.first_or_zero, certificate)
     data = json.loads(certificate.read_text(encoding="utf-8"))
-    callee = next(program for program in data["programs"] if program["function"] == "f2")
-    caller = next(program for program in data["programs"] if program["function"] == "f1")
-    assert callee["id"] != caller["id"]
+    assert data["format"] == "logos-program-receipt-v2"
+    callee, caller = data["programs"]
+    assert callee["source_ref"] != caller["source_ref"]
+    assert data["root"] == caller["source_ref"]
+    assert [entry["name"] for entry in callee["obligations"]] == ["read0", "main"]
+    assert [entry["name"] for entry in caller["obligations"]] == [
+        "call0.requires.nonempty",
+        "main",
+    ]
 
+    # A forged judgment is refused when the archived obligation is replayed.
     forged = json.loads(certificate.read_text(encoding="utf-8"))
-    forged_callee = next(
-        program for program in forged["programs"] if program["function"] == "f2"
-    )
-    forged_callee["requires"] = {"tag": "int", "value": "0"}
+    forged["programs"][0]["obligations"][0]["judgment"]["target"] = "forged"
     path = tmp_path / "forged.logos"
     path.write_text(json.dumps(forged), encoding="utf-8")
-    result = check_strict(path)
-    assert result.returncode != 0
-    assert "sort" in result.stderr or "produces" in result.stderr
+    with pytest.raises(LogosProofError, match="differs|target"):
+        verify_artifact(path.read_bytes(), strict=True)
 
+    # Dropping the callee leaves live source uncovered by the receipt.
     missing = json.loads(certificate.read_text(encoding="utf-8"))
-    missing["programs"] = [
-        program for program in missing["programs"] if program["id"] != callee["id"]
-    ]
+    missing["programs"] = [caller]
     path = tmp_path / "missing.logos"
     path.write_text(json.dumps(missing), encoding="utf-8")
-    result = check_strict(path)
-    assert result.returncode != 0
-    assert "unknown callee" in result.stderr
+    with pytest.raises(LogosContractError, match="does not cover exactly"):
+        module.first_or_zero.verify(path)
 
+    # A caller obligation carrying the callee artifact names the wrong target.
     mismatched = json.loads(certificate.read_text(encoding="utf-8"))
-    mismatched_caller = next(
-        program for program in mismatched["programs"] if program["function"] == "f1"
-    )
-    mismatched_caller["calls"][0]["requires"] = {"tag": "int", "value": "0"}
+    mismatched["programs"][1]["obligations"][0] = mismatched["programs"][0]["obligations"][0]
     path = tmp_path / "mismatched.logos"
     path.write_text(json.dumps(mismatched), encoding="utf-8")
-    result = check_strict(path)
-    assert result.returncode != 0
-    assert "differs from callee" in result.stderr
+    with pytest.raises(LogosContractError, match="differs from regenerated source|does not cover"):
+        module.first_or_zero.verify(path)
 
-    cyclic = json.loads(certificate.read_text(encoding="utf-8"))
-    cyclic_callee = next(
-        program for program in cyclic["programs"] if program["function"] == "f2"
-    )
-    cyclic_callee["calls"].append(
-        {
-            "id": "cycle",
-            "callee": caller["id"],
-            "line": 1,
-            "requires": {"tag": "int", "value": "0"},
-            "ensures": {"tag": "int", "value": "0"},
-        }
-    )
-    path = tmp_path / "cyclic.logos"
-    path.write_text(json.dumps(cyclic), encoding="utf-8")
-    result = check_strict(path)
-    assert result.returncode != 0
-    assert "cyclic call dependency" in result.stderr
+    # A program receipt has no call graph, so a cycle is not expressible. The
+    # equivalent association failures are a duplicated or reordered row.
+    duplicate = json.loads(certificate.read_text(encoding="utf-8"))
+    duplicate["programs"].append(callee)
+    path = tmp_path / "duplicate.logos"
+    path.write_text(json.dumps(duplicate), encoding="utf-8")
+    with pytest.raises(LogosProofError, match="duplicate or invalid source reference"):
+        verify_artifact(path.read_bytes(), strict=True)
+
+    reordered = json.loads(certificate.read_text(encoding="utf-8"))
+    reordered["programs"] = [caller, callee]
+    path = tmp_path / "reordered.logos"
+    path.write_text(json.dumps(reordered), encoding="utf-8")
+    with pytest.raises(LogosProofError, match="root is not the last program"):
+        verify_artifact(path.read_bytes(), strict=True)
 
 
 @requires_checker
