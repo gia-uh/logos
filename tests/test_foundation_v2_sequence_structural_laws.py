@@ -9,8 +9,8 @@ from logos.foundation_v2.sequence_structural_laws import _sequence_structural_la
 from tests.test_foundation_v2_math import _logic_fixture, _replay
 
 
-@pytest.mark.parametrize("law", ["Seq.concatMagnitudeLength", "Seq.concatNthAdvance"])
-def test_structural_concat(tmp_path, law):
+@pytest.mark.parametrize("law", ["Seq.concatMagnitudeLength", "Seq.concatNthAdvance", "Seq.takeDrop"])
+def test_structural_sequence_law(tmp_path, law):
     declarations = (
         _logic_fixture() + _arithmetic_declarations() + _step_declarations() + _sequence_declarations()
         + _sequence_step_declarations() + _sequence_structural_law_declarations()

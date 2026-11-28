@@ -1,7 +1,7 @@
 """Structural equations for the canonical compact-integer sequences."""
 
-from .arithmetic import _app, _lambda, _pi, _theorem
-from .arithmetic_compact import _INT, _MAGNITUDE, _curried_definition
+from .arithmetic import _app, _global, _lambda, _pi, _theorem
+from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE, _curried_definition, _positive
 from .arithmetic_induction import _eq, _refl, _transport
 from .sequence import _SEQ, _seq_rec
 
@@ -17,7 +17,7 @@ def _advance(xs, start):
     )
 
 
-def _concat_induction(xs, motive, base, step):
+def _sequence_induction(xs, motive, base, step):
     return _app(
         "Seq.rec0", _lambda(_SEQ, motive), base,
         _lambda(_INT, lambda head: _lambda(_SEQ, lambda tail: _lambda(
@@ -44,7 +44,7 @@ def _concat_magnitude_length():
                 _refl(_MAGNITUDE, next_length),
             )
 
-        return _concat_induction(xs, lambda prefix: claim(prefix, ys), _refl(_MAGNITUDE, length(ys)), step)
+        return _sequence_induction(xs, lambda prefix: claim(prefix, ys), _refl(_MAGNITUDE, length(ys)), step)
 
     return _theorem(
         "Seq.concatMagnitudeLength",
@@ -71,12 +71,48 @@ def _concat_nth_advance():
                 _app("Seq.nthConsSucc", head, suffix, offset),
             )
 
-        return _concat_induction(xs, lambda prefix: claim(prefix, ys, i), _refl(_INT, nth(ys, i)), step)
+        return _sequence_induction(xs, lambda prefix: claim(prefix, ys, i), _refl(_INT, nth(ys, i)), step)
 
     return _theorem(
         "Seq.concatNthAdvance",
         _pi(_SEQ, lambda xs: _pi(_SEQ, lambda ys: _pi(_MAGNITUDE, lambda i: claim(xs, ys, i)))),
         _lambda(_SEQ, lambda xs: _lambda(_SEQ, lambda ys: _lambda(_MAGNITUDE, lambda i: proof(xs, ys, i)))),
+    )
+
+
+def _take_drop():
+    nil = _global("Seq.nil")
+
+    def rejoin(xs, n):
+        return _app("Seq.concat", _app("Seq.take", xs, n), _app("Seq.drop", xs, n))
+
+    def claim(xs, n):
+        return _eq(_SEQ, rejoin(xs, n), xs)
+
+    def motive(xs):
+        return _pi(_MAGNITUDE, lambda n: claim(xs, n))
+
+    def step(head, tail, ih):
+        xs = _app("Seq.cons", head, tail)
+
+        def on_positive(p):
+            n = _app("Positive.pred", p)
+            return _transport(
+                _SEQ, rejoin(tail, n), tail, _app(ih, n),
+                lambda rest: _eq(_SEQ, rejoin(xs, _positive(p)), _app("Seq.cons", head, rest)),
+                _refl(_SEQ, rejoin(xs, _positive(p))),
+            )
+
+        return _lambda(_MAGNITUDE, lambda n: _app(
+            "Magnitude.rec0", _lambda(_MAGNITUDE, lambda k: claim(xs, k)),
+            _refl(_SEQ, xs), _lambda(_POSITIVE, on_positive), n,
+        ))
+
+    return _theorem(
+        "Seq.takeDrop", _pi(_SEQ, motive),
+        _lambda(_SEQ, lambda xs: _sequence_induction(
+            xs, motive, _lambda(_MAGNITUDE, lambda _: _refl(_SEQ, nil)), step,
+        )),
     )
 
 
@@ -86,4 +122,5 @@ def _sequence_structural_law_declarations():
         _curried_definition("Seq.advance", (_SEQ, _MAGNITUDE), _MAGNITUDE, _advance),
         _concat_magnitude_length(),
         _concat_nth_advance(),
+        _take_drop(),
     ]
