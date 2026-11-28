@@ -6,7 +6,7 @@ The [English book](https://github.com/gia-uh/logos/tree/main/book) is the guided
 
 ## Install
 
-Logos has two parts. The Python package is `logos-ai`, imported as `logos`; it authors proofs. The `logos` executable is the Rust checker that verifies them. Python 3.12 or newer is required.
+Logos has two parts. The Python package is `logos-ai`, imported as `logos`; it authors proofs. Run the installed Python frontend with `python -m logos`. The separate `logos` executable is the Rust checker. Python 3.12 or newer is required.
 
 Install the Python package with pip:
 
@@ -26,7 +26,7 @@ export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 logos --version
 ```
 
-`theorem.check()` runs `logos check --json -` and sends the artifact on standard input. If the executable is not on `PATH`, the Python call fails with `installed Rust logos checker not found on PATH`.
+`theorem.check()` sends a v2 proof artifact to `logos check --json -` on standard input. If the executable is not on `PATH`, the Python call fails with `installed Rust logos checker not found on PATH`.
 
 The release wheel also carries the rendered book and its PDF for offline reading. After installing the wheel:
 
@@ -37,6 +37,63 @@ python -m logos book --serve   # serve it on localhost, for search and links
 ```
 
 From Python, `import logos.book` exposes `logos.book.pdf()`, `logos.book.site()` and `logos.book.index()`.
+
+## Check with the v2 foundation
+
+With the wheel and checker installed, run this from any directory:
+
+```bash
+python - <<'PYTHON'
+import logos
+from logos.tactics import assumption, intro
+
+p = logos.var("P", bool)
+proof = logos.prove(p >> p, [intro("p"), assumption()])
+logos.check(proof, strict=True)
+logos.export_proof(proof, "identity.logos")
+PYTHON
+logos check --strict --json identity.logos
+python -m logos inspect identity.logos
+```
+
+The standalone `logos` executable independently checks the v2 artifact against
+its declared type and reports reachable postulates. Strict checking exits 3 if
+it reaches a postulate and exits 1 for invalid evidence. Named local hypotheses
+can still appear in the statement of a strict theorem.
+
+For older v1 artifacts, the Python frontend translates supported evidence and
+checks the translated proof with the native v2 checker. Unsupported evidence
+or an exceeded native work limit fails the check. The standalone checker's
+legacy commands remain available for compatibility with archived releases.
+A successful legacy replay by that executable is separate from v2 migration.
+
+```bash
+python -m logos check --strict old-proof.logos
+python -m logos author --strict old-proof.logos migrated.logos
+logos check --strict --json migrated.logos
+```
+
+A `@logos.function` export is a program receipt containing individual v2
+verification conditions. Use `python -m logos check --strict first.logos` and
+`python -m logos inspect first.logos` to replay the archived conditions. Use
+`first.verify("first.logos")` in the program's Python module to regenerate the
+conditions from live source and callees and compare them with the receipt.
+Python performs that source comparison. The Rust checker checks each submitted
+condition and reports its source reference as unverified metadata.
+
+The historical `first_or_zero` program archive also has a source-bound importer.
+Supply the matching trusted Python source file. The frontend executes that
+module, checks the archived target and regenerates its source obligations.
+
+```bash
+python -m logos check --strict --source declarative_calls.py:first_or_zero first_or_zero.logos
+python -m logos author --strict --source declarative_calls.py:first_or_zero first_or_zero.logos migrated.logos
+logos check --strict --json migrated.logos
+```
+
+The last command checks the resulting theorem. Source revalidation is part of
+the `--source` invocation. From Python, pass the live decorated function as
+`source=` to `logos.portable.verify_artifact` or `logos.portable.inspect_artifact`.
 
 ## Describe a puzzle and solve it
 
@@ -362,10 +419,10 @@ the `scriptorium tangle` path; they are not part of the book's navigation.
 
 | Command | What it gives you |
 | --- | --- |
-| `logos check FILE` | The verified theorem, core theory, and custom axioms actually used, including through lemmas. |
-| `logos check --strict FILE` | Requires zero used custom axioms. A valid conditional proof denied by policy exits 3; invalid evidence exits 1. |
-| `logos inspect --markdown FILE` | A deterministic derivation with LaTeX equations, suitable for a reader or an agent preparing an explanation. |
-| `logos inspect --json FILE` | Structured statements, hypotheses, rule applications, and dependencies for tracing the reasoning. |
+| `logos check --strict --json FILE` | Replays a native v2 proof and returns its target, checked type, and postulates. |
+| `python -m logos check [--strict] FILE` | Elaborates a supported legacy proof, checks a v2 proof, or replays archived program obligations. |
+| `python -m logos inspect FILE` | Renders the checked type and postulates, or reports the archived program obligations. |
+| `logos inspect --markdown FILE` | Renders the derivation of a legacy v1 proof. |
 | `logos commands --json` | The installed CLI’s machine-readable command contract and supported formats. |
 
 A local hypothesis discharged by a proof can appear in the theorem’s antecedent even when strict checking reports zero custom axioms. To try a proof that depends on an explicit custom axiom, run `logos example dependencies` and inspect the emitted `dependencies.logos`. To explore more integer identities, run `logos example arithmetic`.

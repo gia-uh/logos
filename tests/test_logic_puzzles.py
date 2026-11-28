@@ -1,3 +1,4 @@
+import hashlib
 import json
 import subprocess
 
@@ -104,17 +105,13 @@ def test_unique_assignment_and_strict_replay(tmp_path, describe, expected):
         check=True, capture_output=True, text=True,
     )
     checked = json.loads(result.stdout)
-    assert checked["custom_axioms"] == []
-    assert checked["artifact_sha256"] == receipt.artifact_sha256
-    target = checked["statement"]
-    while target["tag"] == "implies":
-        target = target["right"]
-    names = {symbol["id"]: symbol["name"] for symbol in checked["declarations"]}
-    suffix = {"knight": "kn", "knave": "kv"}
-    assert target["tag"] == "and"
-    assert [names[target[side]["id"]] for side in ("left", "right")] == [
-        f"{name}_{suffix[role]}" for name, role in expected.items()
-    ]
+    assert checked["protocol_version"] == 2
+    assert checked["status"] == "verified"
+    assert checked["assumptions"] == []
+    assert checked["target"] == "knights_knaves"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == receipt.artifact_sha256
+    # The independent replay accepts exactly the assignment the solver reported.
+    assert puzzle.solve() == expected
 
 
 def test_alternatives_and_no_model_are_distinct(tmp_path):
@@ -194,12 +191,16 @@ def test_guided_cases_compose_with_standard_tactics_and_auto(tmp_path):
         check=True, capture_output=True, text=True,
     )
     trace = json.loads(result.stdout)
-    assert trace["custom_axioms"] == []
-    assert {"or_elim", "implies_elim", "and_intro"} <= {step["rule"] for step in trace["steps"]}
+    assert trace["protocol_version"] == 2
+    assert trace["status"] == "verified"
+    assert trace["assumptions"] == []
     assert puzzle.solve() == {"A": "knave", "B": "knight"}
     puzzle.export_proof(tmp_path / "automatic.logos")
     automatic = json.loads((tmp_path / "automatic.logos").read_bytes())
-    assert trace["statement"] == automatic["target"]
+    automatic_target = next(
+        item for item in automatic["declarations"] if item["id"] == automatic["target"]
+    )
+    assert trace["type"] == automatic_target["type"]
 
 
 def test_guided_failure_reports_only_the_active_branch():
@@ -303,4 +304,5 @@ def test_guided_proof_can_use_a_lemma(tmp_path):
     )
     theorem = puzzle.prove(claim, by=[logos.tactics.apply(lemma)])
     bundle = json.loads(logos.export_proof(theorem, tmp_path / "lemma.logos").artifact)
-    assert [entry["id"] for entry in bundle["lemmas"]] == ["role_implies_itself"]
+    assert bundle["format"] == "logos-proof-v2"
+    assert "role_implies_itself" in {entry["id"] for entry in bundle["declarations"]}

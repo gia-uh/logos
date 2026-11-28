@@ -22,7 +22,8 @@ def test_every_lemma_checks_with_zero_custom_axioms():
     for theorem in intervals.check_all():
         assert theorem.certified
         reading = theorem.inspect()
-        assert "Uses zero custom axioms." in reading
+        assert reading.startswith("# Checked foundation proof\n")
+        assert "## Reachable postulates\n\nNone." in reading
 
 
 def test_the_interval_tactic_closes_an_overlap_from_a_common_point():
@@ -69,6 +70,7 @@ def test_the_tactic_refuses_a_goal_that_is_not_an_overlap():
 
 
 def test_the_exported_certificate_replays_offline(tmp_path):
+    intervals.common_point_overlaps.check()
     target = tmp_path / "common_point.logos"
     logos.export_proof(intervals.common_point_overlaps, target)
     checked = subprocess.run(
@@ -78,7 +80,7 @@ def test_the_exported_certificate_replays_offline(tmp_path):
         text=True,
     )
     assert checked.returncode == 0, checked.stderr
-    assert "Verified with 0 custom axioms" in checked.stdout
+    assert "Status      verified" in checked.stdout
     data = json.loads(subprocess.run(
         [CHECKER, "inspect", "--json", "--strict", target.name],
         cwd=tmp_path,
@@ -86,6 +88,7 @@ def test_the_exported_certificate_replays_offline(tmp_path):
         text=True,
         check=True,
     ).stdout)
+    assert data["protocol_version"] == 2
     assert data["status"] == "verified"
-    assert data["custom_axioms"] == []
-    assert any(step["rule"] == "linear" for step in data["steps"])
+    assert data["assumptions"] == []
+    assert data["target"] == "common_point_overlaps"

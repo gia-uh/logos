@@ -628,3 +628,67 @@ inventory. Adding a law ID is additive inside `logos-proof-v1`: an older file
 does not mention the new ID and still replays with the same digest. Changing a
 law's statement or the meaning of an expression tag requires a new theory or
 format ID.
+
+## Predicative foundation artifacts
+
+[The v2 wire contract](../checker/foundation/wire-v2.md) describes
+`logos-proof-v2` using the frozen `logos-foundation-v1` kernel. Select it
+for Python authoring with
+`logos.check(theorem, format="logos-proof-v2", strict=True)`.
+`logos.export_proof` writes the bytes checked by that call. Existing
+authoring calls retain their v1 behavior. The native
+`logos check --strict FILE` selects the protocol from the artifact.
+
+```bash
+python -m logos author --strict legacy.logos foundation.logos
+python -m logos check --format v2 --strict legacy.logos
+logos check --strict --json foundation.logos
+```
+
+The first command imports legacy evidence, checks the result with the
+native kernel, and writes it on success. The second imports and checks
+without writing an artifact. The explicit v2 path requires the checker's
+`foundation_v2` capability and aborts on elaboration or kernel failure.
+The import CLI returns 1 for an invalid artifact or failed elaboration
+and 3 for strict policy denial.
+
+The elaborator closes legacy free parameters with dependent products.
+Proposition parameters range over small types in `U0`, which lives in
+`U1`. Quantified propositions can inhabit higher universes than their
+instances. Equality, conjunction, disjunction, existential witnesses
+and falsehood use predicative inductive declarations. Equality transport
+and case analysis apply kernel-generated eliminators. Proof blocks bind
+selected steps in dependency order with typed lambda applications.
+Theorem references name replayed theorems. Explicit legacy custom axioms
+are emitted as postulates with their origins. V1 imports validate all
+axiom and lemma statements and elaborate selected lemma bodies. V2
+checks every declaration emitted and denies reachable postulates in
+strict mode.
+
+`logos.portable.import_artifact` returns elaborated bytes. Call
+`logos.portable.verify_artifact` to establish the native judgment.
+`inspect_artifact` presents the checked v2 type, reachable postulates and
+the unverified program reference from native JSON. The legacy format
+carries its own proof trace and authored commentary.
+
+### Domain providers
+
+`logos.foundation_v2.wire` exposes constructors and capture-avoiding
+`lift` and `instantiate`. A new `LegacyTranslator` accepts explicit
+`sort_handlers`, `term_handlers`, `proof_handlers` and `bundle_handlers`.
+Callbacks take the translator, the legacy sort or node, and the current
+`Scope`. Sort handlers return a pair of wire type and universe. Term
+handlers return `TypedTerm(term, type, level)`, where `level` is the
+universe of the type. Proof handlers return `Proof(term, proposition,
+level)`. Bundle handlers receive the ordered records for `functions` or
+`programs` in place of a node. Providers call `translator.add(declaration)`
+in dependency order. Optional `term_schema` and `proof_schema` mappings
+describe extension node fields for input validation. Allocate a fresh
+translator for each artifact. For Python authoring with providers, pass
+a `translator_factory` that creates one for each serialization.
+
+The elaborator and domain providers determine source-to-type
+correspondence. The native checker checks that the proof inhabits the
+emitted type. Source binding, generation of verification conditions
+and their correspondence to source remain external to the kernel.
+The native judgment reports `program_ref` as an unverified label.

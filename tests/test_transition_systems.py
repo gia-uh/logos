@@ -7,6 +7,8 @@ import sys
 
 import pytest
 
+from logos.foundation_v2.translate import _spine
+
 from logos import LogosProofError
 from logos.domains.transition_systems import FiniteTransitionSystem
 
@@ -55,19 +57,21 @@ def test_unreachable_bad_state_and_strict_checker(tmp_path):
     receipt = model.export_safety(("start", "next"), path)
     assert model.verify_safety(("next", "start"), path) == receipt
     result = subprocess.run(
-        [CHECKER, "check", "--strict", str(path)], capture_output=True, text=True, check=True,
+        [CHECKER, "check", "--strict", "--json", str(path)], capture_output=True, text=True, check=True,
     )
-    assert "Verified with 0 custom axioms" in result.stdout
+    assert json.loads(result.stdout)["assumptions"] == []
 
     bundle = json.loads(path.read_bytes())
     # Preserve the entire expected target while replacing the evidence with
     # a valid proof of the fingerprint alone. Rust must reject the mismatch.
-    proof = bundle["proof"]
-    bundle["proof"] = proof["left"]["left"]
+    target = next(item for item in bundle["declarations"] if item["id"] == bundle["target"])
+    _, parts = _spine(target["body"])
+    _, left = _spine(parts[-2])
+    target["body"] = left[-2]
     path.write_text(json.dumps(bundle))
     with pytest.raises(LogosProofError):
         model.verify_safety(("start", "next"), path)
-    forged = subprocess.run([CHECKER, "check", "--strict", str(path)], capture_output=True)
+    forged = subprocess.run([CHECKER, "check", "--strict", "--json", str(path)], capture_output=True)
     assert forged.returncode == 1
 
 
