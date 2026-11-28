@@ -350,3 +350,46 @@ def test_nominal_signed_trichotomy_keeps_the_exact_legacy_type(tmp_path):
     assert declarations[-1]["id"] == "lt_trichotomy"
     assert declarations[-1]["type"] == _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b)))
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("law", ["le_refl", "lt_to_le", "lt_irrefl", "lt_neq", "le_antisymm", "le_total", "not_lt_le"])
+def test_nominal_canonical_order_laws(tmp_path, law):
+    from logos.foundation_v2.arithmetic import _global
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_laws import (
+        _nominal_canonical_order_declarations, _nominal_linear_declarations,
+    )
+    from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    declarations = _required_declarations(
+        _registry() + _equality_declarations() + _magnitude_induction_declarations()
+        + _nominal_nonnegative_declarations() + _nominal_path_declarations()
+        + _nominal_linear_declarations() + _nominal_trichotomy_declarations()
+        + _nominal_canonical_order_declarations(), [law],
+    )
+    false = _global("logic.False")
+
+    def le(a, b):
+        return _app("Int.le", a, b)
+
+    def lt(a, b):
+        return _app("Int.lt", a, b)
+
+    def eq(a, b):
+        return _app("logic.Eq.0", _INT, a, b)
+
+    claims = {
+        "le_refl": _pi(_INT, lambda a: le(a, a)),
+        "lt_to_le": _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(lt(a, b), le(a, b)))),
+        "lt_irrefl": _pi(_INT, lambda a: _arrow(lt(a, a), false)),
+        "lt_neq": _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(lt(a, b), _arrow(eq(a, b), false)))),
+        "le_antisymm": _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(le(a, b), _arrow(le(b, a), eq(a, b))))),
+        "le_total": _pi(_INT, lambda a: _pi(_INT, lambda b: _app("logic.Or.0.0", le(a, b), le(b, a)))),
+        "not_lt_le": _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(_arrow(lt(a, b), false), le(b, a)))),
+    }
+    assert declarations[-1]["id"] == law
+    assert declarations[-1]["type"] == claims[law]
+    _replay(tmp_path, declarations[:-1], declarations[-1])
