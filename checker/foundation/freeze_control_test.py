@@ -75,8 +75,13 @@ class FreezeControl(unittest.TestCase):
                 b"\ndef verify_artifact(artifact, *, strict=False):\n"
                 b"    return ProofReceipt(artifact, sha256(artifact).hexdigest())\n"
             )
+            # Isolate the bridge bypass from the previous native mutation.
+            self.assertEqual(git("rev-parse", "HEAD"), base)
+            self.assertEqual((repo / kernel_path).read_bytes(), kernel)
             write(bridge, bridge_bypass)
-            denied = run(commit("bypassed the authoritative checker client"))
+            bridge_head = commit("bypassed the authoritative checker client")
+            self.assertEqual(git("diff", "--name-only", base, bridge_head), bridge)
+            denied = run(bridge_head)
             self.assertEqual(denied.returncode, 1)
             self.assertIn("missing distinct trusted owner", denied.stderr)
             print(denied.stderr.strip())
