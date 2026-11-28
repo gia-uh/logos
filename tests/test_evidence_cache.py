@@ -454,7 +454,7 @@ def prove_noted(p):
 
 
 @requires_checker
-def test_warm_reading_and_export_keep_docstrings_and_notes(tmp_path):
+def test_warm_reading_and_export_keep_the_checked_bytes(tmp_path):
     write_library(tmp_path, NOTE_LIBRARY)
     cache = tmp_path / "cache"
     assert run(tmp_path, cache, target="noted")["ok"]
@@ -463,8 +463,11 @@ def test_warm_reading_and_export_keep_docstrings_and_notes(tmp_path):
         env_extra={"LOGOS_INSPECT": "1", "LOGOS_EXPORT": "1"},
     )
     assert warm["ok"] and warm["executed"] == []
-    assert "Checked proof" in warm["reading"]
-    assert "The checker reads this note after the evidence." in warm["reading"]
+    assert "Checked foundation proof" in warm["reading"]
+    assert "Reachable postulates" in warm["reading"]
+    # The v2 reading is the checked judgment; authored notes stay in the
+    # module source and are not part of the certificate.
+    assert "The checker reads this note after the evidence." not in warm["reading"]
     assert (tmp_path / "exported.logos").read_bytes() == (tmp_path / "artifact.logos").read_bytes()
 
 

@@ -167,19 +167,27 @@ def test_one_genuine_order_consequence_strict_checks(tmp_path):
             ["logos", "check", "--strict", str(path)], capture_output=True, text=True
         )
         assert result.returncode == 0, result.stderr
-        assert "Verified with 0 custom axioms" in result.stdout
+        assert "Status      verified" in result.stdout
         inspected = subprocess.run(
             ["logos", "inspect", "--json", "--strict", str(path)],
             capture_output=True,
             text=True,
         )
         assert inspected.returncode == 0, inspected.stderr
-        trace = json.loads(inspected.stdout)
-        assert trace["custom_axioms"] == []
-        assert expected_law in {step["rule"] for step in trace["steps"]} or any(
-            step.get("reference_id") == expected_law for step in trace["steps"]
-        )
-        assert all(step["rule"] != "axiom_ref" for step in trace["steps"])
+        judgment = json.loads(inspected.stdout)
+        assert judgment["assumptions"] == []
+        assert expected_law in _proof_globals(json.loads(path.read_bytes())["proof"])
+
+
+def _proof_globals(value):
+    if isinstance(value, dict):
+        if value.get("tag") == "global":
+            yield value["id"]
+        for item in value.values():
+            yield from _proof_globals(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _proof_globals(item)
 
 
 @requires_checker
@@ -193,7 +201,8 @@ def test_both_minimum_paths_strict_check(tmp_path):
             ["logos", "check", "--strict", str(path)], capture_output=True, text=True
         )
         assert result.returncode == 0, result.stderr
-        assert "Verified with 0 custom axioms" in result.stdout
+        assert "Status      verified" in result.stdout
+        assert f'Target      "{theorem.name}"' in result.stdout
 
 
 def test_branch_selection_uses_the_order_complement():

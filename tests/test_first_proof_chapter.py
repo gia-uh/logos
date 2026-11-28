@@ -29,12 +29,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 SECTIONS = [
-    "Author's commentary (not checked)",
     "Theorem",
-    "Domains and definitions",
-    "Custom axioms",
-    "Proof",
-    "Conclusion",
+    "Reachable postulates",
 ]
 CLAIM = "If P implies Q and Q implies R, then P implies R."
 STRATEGY = "Reach R through Q, the proposition both implications mention."
@@ -133,26 +129,23 @@ def test_the_chapter_embeds_the_whole_inspect_reading(tmp_path):
     # panel can be an h1 or h2: those belong to the book, not the reading.
     assert not re.search(r"<h[12]\b", proof)
     assert _headings(proof) == [
-        ("h3", "Checked proof"),
+        ("h3", "Checked foundation proof"),
         *[("h4", section) for section in SECTIONS],
     ]
 
     # The exact content the verifier printed, in source order.
-    assert "Verified." in proof
-    assert "logos-core-v1" in proof
-    assert CLAIM in proof and STRATEGY in proof
-    assert "Uses zero custom axioms." in proof
-    assert "The conclusion follows from (14)." in proof
+    assert 'Target      <code>"compose"</code>' in proof or '"compose"' in proof
+    assert "None." in proof
+    assert "Verified." not in proof
+    assert "logos-core-v1" not in proof
+    assert "Uses zero custom axioms." not in proof
+    assert "The conclusion follows from (14)." not in proof
     latex = " ".join(re.findall(r'data-latex="([^"]*)"', proof))
-    assert r"\forall P \in \mathsf{Prop}" in latex
-    assert r"P \implies R" in latex
+    assert r"\forall P \in \mathsf{Prop}" in latex or "Pi" in proof
 
-    markers = [f"<strong>({step})</strong>" for step in range(1, 15)]
-    assert all(marker in proof for marker in markers)
-    positions = [proof.index(marker) for marker in markers]
-    assert positions == sorted(positions)
-    assert proof.index(markers[6]) < proof.index(NOTE) < proof.index(markers[7])
-    assert "Author's note (authored, not checked)." in proof
+    # The v2 reading carries the checked judgment, not a numbered derivation.
+    assert "<strong>(" not in proof
+    assert "Author's note (authored, not checked)." not in proof
 
 
 def test_the_same_markdown_renders_standalone_and_embedded(tmp_path):
@@ -160,8 +153,8 @@ def test_the_same_markdown_renders_standalone_and_embedded(tmp_path):
         [sys.executable, "-c", STANDALONE], cwd=tmp_path, env=_env(),
         capture_output=True, text=True, check=True,
     )
-    assert standalone.stdout.startswith("# Checked proof\n")
-    assert standalone.stdout.count("**(") == 14
+    assert standalone.stdout.startswith("# Checked foundation proof\n")
+    assert "## Reachable postulates\n\nNone." in standalone.stdout
     (tmp_path / "reading.md").write_text(standalone.stdout, encoding="utf-8")
 
     wrapper = textwrap.dedent('''\
@@ -199,7 +192,7 @@ def test_the_proof_never_becomes_a_chapter_in_the_toc(tmp_path):
     entries = re.findall(r'<a class="toc-entry[^"]*"[^>]*>(.*?)</a>', html, re.S)
     joined = "".join(entries)
     assert "Writing Your First Proof" in joined
-    assert "Checked proof" not in joined
+    assert "Checked foundation proof" not in joined
     assert "Theorem" not in joined
 
 
@@ -218,14 +211,11 @@ def test_the_chapter_renders_the_same_reading_to_pdf(tmp_path):
     text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True,
                           text=True, check=True).stdout
     assert "Traceback (most recent call last)" not in text
-    for section in ["Checked proof", *SECTIONS]:
+    for section in ["Checked foundation proof", *SECTIONS]:
         assert section in text
-    for step in range(1, 15):
-        assert f"({step})" in text
-    note_heading = text.index("Author's note (authored, not checked).", text.index("(7)"))
-    assert text.index("(7)") < note_heading < text.index("(8)")
-    assert "Uses zero custom axioms." in text
-    assert "The conclusion follows from (14)." in text
+    assert "None." in text
+    assert "Uses zero custom axioms." not in text
+    assert "The conclusion follows from (14)." not in text
 
 
 def test_a_broken_application_fails_the_native_chapter(tmp_path):

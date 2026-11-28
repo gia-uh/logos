@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -51,7 +52,7 @@ def composed(docs: bool = True):
     return compose
 
 
-def test_inspect_reads_the_current_receipt_and_keeps_authored_prose(tmp_path, monkeypatch):
+def test_inspect_reads_the_current_receipt_and_reports_the_native_judgment(tmp_path, monkeypatch):
     theorem = composed()
     logos.check(theorem)
     receipt = theorem.receipt
@@ -70,43 +71,37 @@ def test_inspect_reads_the_current_receipt_and_keeps_authored_prose(tmp_path, mo
     markdown = theorem.inspect()
     assert inspected and inspected[0][1] == receipt.artifact
     assert inspected[0][2].returncode == 0
-    assert markdown.startswith("# Checked proof\n")
-    assert "## Author's commentary (not checked)" in markdown
-    assert CLAIM in markdown and STRATEGY in markdown
-    assert "Uses zero custom axioms." in markdown
-    assert markdown.count(FIRST_NOTE) == 1
-    assert markdown.count(SECOND_NOTE) == 1
+    assert markdown.startswith("# Checked foundation proof\n")
+    assert '`"compose"`' in markdown
+    assert "## Reachable postulates\n\nNone." in markdown
 
-    first = markdown.index(FIRST_NOTE)
-    second = markdown.index(SECOND_NOTE)
-    have_q = markdown.index("**(7)**")
-    reach_r = markdown.index("**(8)**")
-    assert have_q < first < second < reach_r
+    # The native reading is the checked judgment. Authored prose stays in the
+    # Python authoring layer and is not part of the v2 certificate, so the
+    # reading must not claim to carry it.
+    assert "Author's commentary" not in markdown
+    assert theorem._annotations() == {"claim": CLAIM, "strategy": STRATEGY}
 
-    # Repeated reads describe the same receipt and do not duplicate notes.
+    # Repeated reads describe the same receipt.
     assert theorem.inspect() == markdown
     logos.check(theorem)
     assert theorem.inspect() == markdown
 
-    # The authored prose travels in the exported evidence.
+    # Export writes the checked v2 bytes and an independent frontend prints
+    # the same reading.
     path = tmp_path / "compose.logos"
     logos.export_proof(theorem, path)
     artifact = json.loads(path.read_bytes())
-    assert artifact["annotations"] == {"claim": CLAIM, "strategy": STRATEGY}
-    assert FIRST_NOTE in json.dumps(artifact["proof"])
-    assert SECOND_NOTE in json.dumps(artifact["proof"])
-
-    # An independent checker process reads the same commentary.
+    assert artifact["format"] == "logos-proof-v2"
+    assert artifact["target"] == "compose"
+    declaration = next(item for item in artifact["declarations"] if item["id"] == "compose")
+    assert declaration["kind"] == "theorem"
     independent = subprocess.run(
-        [shutil.which("logos"), "inspect", "--markdown", str(path)],
+        [sys.executable, "-m", "logos", "inspect", "--strict", str(path)],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert CLAIM in independent.stdout
-    assert FIRST_NOTE in independent.stdout
-    first_index = independent.stdout.index(FIRST_NOTE)
-    assert independent.stdout.index("**(7)**") < first_index < independent.stdout.index("**(8)**")
+    assert independent.stdout == markdown
 
 
 def test_inspect_rejects_a_missing_or_stale_receipt():
@@ -126,7 +121,8 @@ def test_no_authored_prose_keeps_the_plain_reading():
     markdown = theorem.inspect()
     assert "Author's commentary" not in markdown
     assert "Author's note" not in markdown
-    assert "Verified." in markdown
+    assert markdown.startswith("# Checked foundation proof\n")
+    assert "## Reachable postulates\n\nNone." in markdown
 
 
 def test_a_note_cannot_change_the_proof_obligation():

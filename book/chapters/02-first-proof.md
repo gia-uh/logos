@@ -6,7 +6,7 @@ stem: first-proof
 
 # Writing Your First Proof
 
-*Prerequisites: Python functions and decorators, and the idea of implication. Outcomes: state a theorem, attach a proof, run the checker, and read the verifier's whole checked derivation.*
+*Prerequisites: Python functions and decorators, and the idea of implication. Outcomes: state a theorem, attach a proof, run the checker, and read the verifier's checked judgment.*
 
 Suppose you know that $P$ implies $Q$ and that $Q$ implies $R$. On paper, you could prove that $P$ implies $R$ in one line: “Assume $P$. Then $Q$, and hence $R$.” The words *then* and *hence* do most of the work. When we write the argument in Logos, we say which implication justifies each step.
 
@@ -85,11 +85,11 @@ These two lines describe the attempted **application**, not the theorem's final 
 
 ## Read what you proved
 
-Look back at the last line of the proof function. It returns evidence for $R$. Would it be correct to tell someone that you have proved $R$? To answer, read the theorem and the derivation that the verifier accepted.
+Look back at the last line of the proof function. It returns evidence for $R$. Would it be correct to tell someone that you have proved $R$? To answer, read the theorem that the verifier accepted.
 
-After `compose.check()`, the theorem has a **receipt**, the record of its successful verification. Its `artifact` contains the exact statement and evidence that were checked. `compose.inspect()` sends those exact bytes to the installed Rust checker and returns its Markdown reading. Python does not rebuild the argument; it asks the verifier that accepted the receipt to explain it. If the receipt is missing or the evidence has changed, `inspect()` raises an error instead of showing a stale reading.
+After `compose.check()`, the theorem has a **receipt**, the record of its successful verification. Its `artifact` contains the exact statement and evidence that were checked. `compose.inspect()` sends those exact bytes to the installed Rust checker and returns the checked judgment. Python does not rebuild the argument; it asks the verifier that accepted the receipt to report what it checked. If the receipt is missing or the evidence has changed, `inspect()` raises an error instead of showing a stale reading.
 
-In the full reading below, start with the theorem and the axiom status. Then find steps 7 and 8, where the applications give $Q$ and $R$. Step 9 **discharges** the local assumption $P$ by putting it on the left of an implication. Steps 10 and 11 discharge the two given implications in the same way. Finally, compare the conclusion with the stated theorem.
+The reading below gives the target's native type and the postulates it reaches. Read the type from the outside in: the two leading $\Pi$ binders say the argument works for every choice of $P$, $Q$ and $R$, and the arrow chain says that the two implications and $P$ supply $R$. The postulates section must say `None.`; the three hypotheses are local, so the proof depends on no custom axiom.
 
 ::: proof
 ```python {run continue echo=false}
@@ -97,7 +97,7 @@ print(compose.inspect())
 ```
 :::
 
-The reading reports zero custom axioms because the three hypotheses are local and each is accounted for by an arrow in the theorem. The final generalizations tell us the argument works for every choice of $P$, $Q$ and $R$.
+The reading reports zero reachable postulates because the three hypotheses are local and each is accounted for by an arrow in the type. The final generalizations tell us the argument works for every choice of $P$, $Q$ and $R$.
 
 ## Exit exercise
 
