@@ -240,3 +240,100 @@ def test_first_callee_proofs_replay_each_real_source_obligation(tmp_path):
     assert tuple(checked.name for checked in receipt.obligations) == ("read0", "main")
     for checked in receipt.obligations:
         assert json.loads(checked.judgment_json)["assumptions"] == []
+
+
+@function
+def read_after_branch(xs: list[int], branch: int) -> int:
+    index = 0
+    if branch == 0:
+        index = 1
+    else:
+        index = 0
+    return xs[index]
+
+
+@read_after_branch.requires
+def has_one(xs):
+    import logos
+
+    return 0 < logos.length(xs)
+
+
+def test_read_after_branch_checks_assigned_index_on_each_path():
+    from logos.proofs import ProofSearchError, prove_condition
+
+    plan, = _source_obligations(read_after_branch)
+    assert prove_condition(plan.conditions["read0"]) is not None
+    path_goals = [goal for name, goal in plan.conditions.items() if name.startswith("read_path")]
+    assert len(path_goals) == 2
+    with pytest.raises(ProofSearchError):
+        prove_condition(path_goals[0])
+    assert read_after_branch([4], 1) == 4
+    with pytest.raises(IndexError):
+        read_after_branch([4], 0)
+
+
+def test_complete_branch_examples_keep_exact_source_contracts(tmp_path, monkeypatch):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    pytest.importorskip("logos.foundation_v2.translate")
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+
+    from examples.branch_contract import step, step_at_zero
+    from examples.order_contract import minimum_else, minimum_then
+    from logos.contracts import LogosContractError
+    from logos.foundation_v2.programs_translation import _elaborate_source_contract
+
+    for theorem in (step_at_zero, minimum_then, minimum_else):
+        source_ref, evidence = _elaborate_source_contract(theorem)
+        result = _check_obligation(
+            theorem.name, evidence, source_ref=source_ref, checker=Path(checker), cwd=tmp_path,
+        )
+        assert json.loads(result.judgment_json)["assumptions"] == []
+    monkeypatch.setattr(step, "__code__", (lambda x: x + 2).__code__)
+    with pytest.raises(LogosContractError, match="is not bound to"):
+        _elaborate_source_contract(step_at_zero)
+
+
+@function
+def echo_input(x: int) -> int:
+    return x
+
+
+@echo_input.ensures
+def echo_matches(x, *, result):
+    return result == x
+
+
+@function
+def invoke_echo(x: int) -> int:
+    return echo_input(x)
+
+
+@invoke_echo.ensures
+def echo_result(x, *, result):
+    return result == x
+
+
+def test_call_result_symbol_is_bound_without_a_postulate(tmp_path):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    pytest.importorskip("logos.foundation_v2.translate")
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+
+    from logos.foundation_v2.programs import _check_program
+    from logos.foundation_v2.programs_translation import _elaborate_program_obligation
+
+    callee, caller = _check_program(
+        invoke_echo, _elaborate_program_obligation, checker=Path(checker), cwd=tmp_path,
+    )
+    assert tuple(item.name for item in callee.obligations) == ("main",)
+    assert tuple(item.name for item in caller.obligations) == ("call0.requires", "main")
+    judgment = json.loads(caller.obligations[-1].judgment_json)
+    assert judgment["assumptions"] == []
+    assert judgment["type"]["domain"] == {
+        "tag": "pi", "domain": {"tag": "global", "id": "Int"},
+        "body": {"tag": "global", "id": "Int"},
+    }

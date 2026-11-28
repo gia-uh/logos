@@ -19,7 +19,7 @@ from logos.expr import App, Eq, Expr, ForallNode, Implies
 from logos.programs import Program
 from logos.proofs import verification_conditions
 
-from .programs_safety import _division_conditions
+from .programs_safety import _execution_conditions
 from .receipts import _CheckedObligation, _ObligationEvidence, _check_obligation
 
 
@@ -53,7 +53,8 @@ def _contract(program: Program) -> Expr:
 
 
 def _conditions(program: Program) -> Mapping[str, Expr]:
-    return MappingProxyType({**verification_conditions(program), **_division_conditions(program)})
+    original = verification_conditions(program)
+    return MappingProxyType({**original, **_execution_conditions(program, original)})
 
 
 def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramObligations, ...]:

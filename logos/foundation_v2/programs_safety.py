@@ -1,39 +1,52 @@
-"""Supplement the frozen program VCs with source division definedness."""
+"""Supplement the frozen program VCs with source execution safety."""
 from __future__ import annotations
 
 from dataclasses import fields
+from typing import Mapping
 
-from logos.expr import App, Div, Eq, Expr, Implies, Lit, Not
+from logos.expr import App, Div, Eq, Expr, Implies, Lit, Not, Nth
 from logos.helpers import structural_eq, substitute_symbols
 from logos.programs import Assign, Call, If, Program, Return, While
 from logos.proofs import _close
+from logos.sequence import length
 
 
-def _divisors(expression: Expr):
-    if isinstance(expression, Div):
-        if not isinstance(expression.right, Lit) or expression.right.value == 0:
-            yield expression.right
+def _subexpressions(expression: Expr):
+    yield expression
     for field in fields(expression):
         value = getattr(expression, field.name)
         if isinstance(value, Expr):
-            yield from _divisors(value)
+            yield from _subexpressions(value)
         elif isinstance(value, (tuple, list)):
             for element in value:
                 if isinstance(element, Expr):
-                    yield from _divisors(element)
+                    yield from _subexpressions(element)
 
 
-def _division_conditions(program: Program) -> dict[str, Expr]:
-    """Prove that evaluated denominators are nonzero on each source path."""
+def _execution_conditions(program: Program, original: Mapping[str, Expr]) -> dict[str, Expr]:
+    """Record definedness and call requirements on each actual source path."""
     goals = {}
+    indices: dict[str, int] = {}
     variables = {item.name: item.var for item in (*program.params, *program.locals)}
 
+    def obligation(kind, label, path, requirement):
+        goal = _close(program, Implies(path, requirement))
+        if any(structural_eq(goal, old) for old in (*original.values(), *goals.values())):
+            return
+        index = indices.get(kind, 0)
+        indices[kind] = index + 1
+        goals[f"{kind}{index}.{label}"] = goal
+
     def evaluated(expression, path, state):
-        for divisor in _divisors(expression):
-            value = substitute_symbols(divisor, state)
-            goal = _close(program, Implies(path, Not(Eq(value, Lit(0)))))
-            if not any(structural_eq(goal, old) for old in goals.values()):
-                goals[f"division{len(goals)}.nonzero"] = goal
+        for node in _subexpressions(expression):
+            if isinstance(node, Div):
+                if not isinstance(node.right, Lit) or node.right.value == 0:
+                    value = substitute_symbols(node.right, state)
+                    obligation("division", "nonzero", path, Not(Eq(value, Lit(0))))
+            elif isinstance(node, Nth):
+                seq = substitute_symbols(node.seq, state)
+                index = substitute_symbols(node.index, state)
+                obligation("read_path", "bounds", path, (Lit(0) <= index) & (index < length(seq)))
         return substitute_symbols(expression, state)
 
     def walk(statements, path, state):
@@ -57,6 +70,9 @@ def _division_conditions(program: Program) -> dict[str, Expr]:
             value = App(first.callee.name, actuals, first.function)
             mapping = {id(param.var): arg for param, arg in zip(callee.params, actuals, strict=True)}
             mapping[id(callee.result.var)] = value
+            for required in callee.requires_clauses:
+                obligation("call_path", f"requires.{required.name}", path,
+                           substitute_symbols(required.expr, mapping))
             guarantee = substitute_symbols(callee.ensures, mapping)
             walk(rest, path & guarantee, {**state, id(variables[first.target]): value})
         elif isinstance(first, Return):
