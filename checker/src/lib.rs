@@ -1910,8 +1910,10 @@ impl<'a> Checker<'a> {
                         "{path}: exists_elim requires an existential premise"
                     ));
                 };
-                if sort != Sort::Int {
-                    return Err(format!("{path}: exists_elim requires an integer binder"));
+                if !matches!(sort, Sort::Int | Sort::Seq) {
+                    return Err(format!(
+                        "{path}: exists_elim requires an integer or sequence binder"
+                    ));
                 }
                 let body_path = format!("{path}.body");
                 let (_variable, assumption, result) = self.infer_under_eigenvariable(
