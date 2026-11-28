@@ -818,3 +818,23 @@ def test_structural_signed_numeral_trichotomy(tmp_path):
         + _signed_numeral_linear_declarations(), ["SignedNumeral.trichotomy"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_compact_signed_integer_equality_is_constructively_decidable(tmp_path):
+    from logos.foundation_v2.arithmetic_induction import _compact_numerals_injective, _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_least import _natural_equality_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations
+    from logos.foundation_v2.arithmetic_numeral_equality import _compact_equality_decision_declarations
+    from logos.foundation_v2.arithmetic_step import _magnitude_step_injectivity_declarations, _step_declarations
+
+    logic = _logic_fixture()
+    for declaration in logic:
+        if declaration["id"] == "logic.Exists.0.0":
+            declaration["eliminators"] = [{"id": "logic.Exists.0.0.elim.0", "sort": 0}]
+    declarations = _required_declarations(
+        logic + _arithmetic_declarations() + _order_declarations() + _natural_equality_declarations()
+        + _magnitude_induction_declarations() + _step_declarations() + _magnitude_step_injectivity_declarations()
+        + [_compact_numerals_injective()] + _signed_numeral_declarations() + _compact_equality_decision_declarations(),
+        ["Int.eqDecidable"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
