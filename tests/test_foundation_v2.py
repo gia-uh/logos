@@ -224,14 +224,17 @@ def test_public_program_receipt_replays_through_generic_entry_points(tmp_path):
     import subprocess
     import sys
 
-    pytest.importorskip("logos.foundation_v2.receipts_program")
-    from book.examples.declarative_calls import first
+    from logos.__main__ import _explicit_source
 
-    assert logos.check(first, strict=True) is first
+    pytest.importorskip("logos.foundation_v2.receipts_program")
+
+    source = Path(__file__).resolve().parents[1] / "book/examples/declarative_calls.py"
     path = tmp_path / "first.logos"
-    receipt = logos.export_proof(first, path)
+    with _explicit_source(f"{source}:first") as first:
+        assert logos.check(first, strict=True) is first
+        receipt = logos.export_proof(first, path)
+        assert first.verify(path) == receipt
     assert verify_artifact(path.read_bytes(), strict=True) == receipt
-    assert first.verify(path) == receipt
     assert "does not revalidate live source" in logos.portable.inspect_artifact(path.read_bytes())
     cli = [sys.executable, "-m", "logos"]
     result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True, check=True)
