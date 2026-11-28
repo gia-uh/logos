@@ -447,15 +447,23 @@ def test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direct
     from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
 
     units = _required_declarations(_order_declarations(), ["Order.unit", "Order.empty"])
+    logic = _registry()
+    for block in logic:
+        if block["id"] == "logic.And.0.0":
+            block["eliminators"] = [{"id": "logic.And.0.0.elim.0", "sort": 0}]
     declarations = _required_declarations(
-        _registry() + units + _equality_declarations() + _magnitude_induction_declarations()
+        logic + units + _equality_declarations() + _magnitude_induction_declarations()
         + _bounded_least_declarations() + _nominal_nonnegative_declarations() + _nominal_path_declarations()
         + _nominal_linear_declarations() + _nominal_trichotomy_declarations()
         + _nominal_step_declarations() + _nominal_natural_order_declarations()
         + _nominal_negative_natural_order_declarations()
         + _signed_numeral_declarations() + _signed_numeral_order_declarations()
         + _nominal_signed_numeral_order_declarations() + _nominal_signed_numeral_weak_order_declarations(),
-        [f"Int.le.{direction}SignedNumeral" if sign == "Weak" else f"Int.lt.{direction}{sign}"],
+        [
+            "Int.naturalFiniteCover" if sign == "FiniteCover" else
+            "Int.le.toNaturalQuotientBound" if sign == "Quotient" else
+            f"Int.le.{direction}SignedNumeral" if sign == "Weak" else f"Int.lt.{direction}{sign}"
+        ],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
 
@@ -470,6 +478,14 @@ def test_nominal_weak_order_adapters(tmp_path, direction):
         assert reflection["domain"] == _signed_image_injective()["type"]
         assert reflection["body"]["domain"] == _signed_order_direction(to_structural=True)["type"]
     test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direction, "Weak")
+
+
+def test_nominal_numeric_weak_order_gives_inclusive_quotient_bound(tmp_path):
+    test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, "to", "Quotient")
+
+
+def test_nominal_bound_and_representation_give_a_finite_cover(tmp_path):
+    test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, "to", "FiniteCover")
 
 
 @pytest.mark.parametrize("law", ["Int.inductFrom", "Int.inductFrom.1", "le_not_lt"])

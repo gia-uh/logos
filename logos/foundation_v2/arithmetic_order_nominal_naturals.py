@@ -481,4 +481,92 @@ def _nominal_weak_reflection():
 
 
 def _nominal_signed_numeral_weak_order_declarations():
-    return [_nominal_weak_from_signed(), _nominal_weak_reflection()]
+    return [_nominal_weak_from_signed(), _nominal_weak_reflection(), _weak_numeral_bound(), _finite_natural_cover()]
+
+
+def _weak_numeral_bound():
+    from .arithmetic_order_nominal import _le
+
+    def weak(a, b):
+        return _le(_natural_int(a), _natural_int(b))
+
+    def proof(a, b, bound):
+        return _app("Int.lt.toNaturalNumerals", a, _succ(b), _app(
+            "Int.le.ltSuccessor", _natural_int(a), _natural_int(b), bound,
+        ))
+
+    return _theorem(
+        "Int.le.toNaturalQuotientBound",
+        _pi(_NAT, lambda a: _pi(_NAT, lambda b: _arrow(weak(a, b), _below(a, _succ(b))))),
+        _lambda(_NAT, lambda a: _lambda(_NAT, lambda b: _lambda(
+            weak(a, b), lambda bound: proof(a, b, bound),
+        ))),
+    )
+
+
+def _finite_natural_cover():
+    from .arithmetic import _INT, _universe
+    from .arithmetic_induction import _eq, _transport
+    from .arithmetic_order_nominal import _le
+
+    predicates = _arrow(_INT, _universe())
+    exists, and_ = "logic.Exists.0.0", "logic.And.0.0"
+
+    def numeral_equation(value, index):
+        return _eq(_INT, _natural_int(index), value)
+
+    def representation(value):
+        return _app(exists, _NAT, _lambda(_NAT, lambda index: numeral_equation(value, index)))
+
+    def recovers(p):
+        return _pi(_INT, lambda i: _arrow(_app(p, i), representation(i)))
+
+    def bounded(p, upper):
+        return _pi(_INT, lambda i: _arrow(_app(p, i), _le(i, _natural_int(upper))))
+
+    def evidence_body(p, bound, n):
+        return _app(and_, _below(n, _succ(bound)), _app(p, _natural_int(n)))
+
+    def finite_witness(p, bound):
+        return _app(exists, _NAT, _lambda(_NAT, lambda n: evidence_body(p, bound, n)))
+
+    def proof(p, bound, recover, bound_proof, value, membership):
+        def make_witness(n, equality):
+            to_cover = _transport(
+                _INT, _natural_int(n), value, equality,
+                lambda i: _arrow(
+                    _app(p, i), _arrow(_le(i, _natural_int(bound)), _app(and_, _below(n, _succ(bound)), _app(p, _natural_int(n)))),
+                ),
+                _lambda(_app(p, _natural_int(n)), lambda at_n: _lambda(
+                    _le(_natural_int(n), _natural_int(bound)), lambda upper: _app(
+                        f"{and_}.intro", _below(n, _succ(bound)), _app(p, _natural_int(n)),
+                        _app("Int.le.toNaturalQuotientBound", n, bound, upper), at_n,
+                    ),
+                )),
+            )
+            return _app(
+                f"{exists}.intro", _NAT, _lambda(_NAT, lambda i: evidence_body(p, bound, i)), n,
+                _app(to_cover, membership, _app(bound_proof, value, membership)),
+            )
+
+        return _app(
+            f"{exists}.elim.0", _NAT, _lambda(_NAT, lambda n: numeral_equation(value, n)),
+            _lambda(representation(value), lambda _: finite_witness(p, bound)),
+            _lambda(_NAT, lambda n: _lambda(numeral_equation(value, n), lambda eq: make_witness(n, eq))),
+            _app(recover, value, membership),
+        )
+
+    def bind(make, method):
+        return make(predicates, lambda p: make(_NAT, lambda bound: make(
+            recovers(p), lambda recover: make(bounded(p, bound), lambda upper: make(
+                _INT, lambda value: make(
+                    _app(p, value), lambda member: method(p, bound, recover, upper, value, member),
+                ),
+            )),
+        )))
+
+    return _theorem(
+        "Int.naturalFiniteCover",
+        bind(_pi, lambda p, bound, recover, upper, value, member: finite_witness(p, bound)),
+        bind(_lambda, proof),
+    )
