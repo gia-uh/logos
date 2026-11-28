@@ -377,3 +377,53 @@ def test_sequence_constructor_laws(tmp_path, law):
     assert target["id"] == law
     assert target["type"] == expected
     _replay(tmp_path, declarations[:-1], target)
+
+
+def test_compact_magnitude_successor_induction(tmp_path):
+    from logos.foundation_v2.arithmetic import _arithmetic_declarations, _arrow, _pi, _universe
+    from logos.foundation_v2.arithmetic_compact import _MAGNITUDE, _magnitude_literal
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _magnitude_induction_declarations(),
+        ["Magnitude.induction"],
+    )
+    target = declarations[-1]
+    expected = _pi(_arrow(_MAGNITUDE, _universe()), lambda p: _arrow(
+        _app(p, _magnitude_literal(0)), _arrow(
+            _pi(_MAGNITUDE, lambda m: _arrow(_app(p, m), _app(p, _app("Magnitude.succ", m)))),
+            _pi(_MAGNITUDE, lambda m: _app(p, m)),
+        ),
+    ))
+    assert target["id"] == "Magnitude.induction"
+    assert target["type"] == expected
+    _replay(tmp_path, declarations[:-1], target)
+
+
+def test_signed_zero_bound_induction_matches_legacy_shape(tmp_path):
+    from logos.foundation_v2.arithmetic import _arithmetic_declarations, _arrow, _pi, _universe
+    from logos.foundation_v2.arithmetic_induction import _signed_induction_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _signed_induction_declarations(),
+        ["Int.inductFromZero"],
+    )
+    target = declarations[-1]
+    zero = _compact_int(0)
+    one = _compact_int(1)
+
+    def nonneg(i):
+        return _app("Int.le", zero, i)
+
+    def claim(p):
+        step = _pi(_INT, lambda i: _arrow(
+            nonneg(i), _arrow(_app(p, i), _app(p, _app("Int.add", i, one))),
+        ))
+        return _arrow(_app(p, zero), _arrow(
+            step, _pi(_INT, lambda i: _arrow(nonneg(i), _app(p, i))),
+        ))
+
+    assert target["id"] == "Int.inductFromZero"
+    assert target["type"] == _pi(_arrow(_INT, _universe()), claim)
+    _replay(tmp_path, declarations[:-1], target)

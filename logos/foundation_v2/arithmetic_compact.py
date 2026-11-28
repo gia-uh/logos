@@ -328,13 +328,19 @@ def _add_int_general(a, b):
 
 
 def _add_int(a, b):
-    def add_nonzero(_):
-        return _app("Int.addGeneral", a, b)
+    general = _app("Int.addGeneral", a, b)
 
     return _int_cases(
         _INT,
-        lambda n: _magnitude_cases(_INT, a, add_nonzero, n),
-        add_nonzero, b,
+        lambda n: _magnitude_cases(
+            _INT, a,
+            lambda p: _positive_induct(
+                lambda _: _INT, [_app("Int.succ", a), *([general] * 6)],
+                lambda low, high, ih: general, p,
+            ),
+            n,
+        ),
+        lambda _: general, b,
     )
 
 
