@@ -717,3 +717,54 @@ def test_compact_numerals_reflect_natural_equality(tmp_path):
         + _magnitude_step_injectivity_declarations() + [target], [target["id"]],
     )
     _replay(tmp_path, declarations[:-1], target)
+
+
+def test_every_compact_integer_has_a_signed_natural_numeral(tmp_path):
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _magnitude_induction_declarations()
+        + _signed_numeral_declarations(),
+        ["SignedNumeral.toIntSurjective"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_the_signed_natural_numeral_representation_is_unique(tmp_path):
+    from logos.foundation_v2.arithmetic_induction import _compact_numerals_injective, _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations
+    from logos.foundation_v2.arithmetic_step import _magnitude_step_injectivity_declarations, _step_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _step_declarations() + _magnitude_step_injectivity_declarations()
+        + [_compact_numerals_injective()] + _signed_numeral_declarations(), ["SignedNumeral.toIntInjective"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_structural_signed_numerals_order_both_signs(tmp_path):
+    from logos.foundation_v2.arithmetic import _nat_literal
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_least import _bounded_least_declarations
+    from logos.foundation_v2.arithmetic_numeral import (
+        _negative, _nonnegative, _signed_lt, _signed_numeral_declarations, _signed_numeral_order_declarations,
+    )
+
+    cases = [
+        (_negative(_nat_literal(4)), _negative(_nat_literal(2))),
+        (_negative(_nat_literal(3)), _nonnegative(_nat_literal(0))),
+        (_nonnegative(_nat_literal(2)), _nonnegative(_nat_literal(3))),
+    ]
+    registry = (
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _bounded_least_declarations()
+        + _signed_numeral_declarations() + _signed_numeral_order_declarations()
+    )
+    declarations = _required_declarations(registry, ["SignedNumeral.lt", "Order.tt"])
+    for a, b in cases:
+        _replay(tmp_path, declarations, _theorem("Test.numeralLt", _signed_lt(a, b), _app("Order.tt")))
+        _replay(
+            tmp_path, declarations, _theorem("Test.numeralLt", _signed_lt(b, a), _app("Order.tt")), expected_exit=1,
+        )
