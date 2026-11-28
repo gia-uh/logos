@@ -37,3 +37,34 @@ def temporal_claim(
     """Encode the formula at every bounded prefix, or on one exact trace."""
     statement, proof = model._certificate(formula, bound, trace, expect, timeout, prove=True)
     return artifact_bytes("finite_temporal", statement, (), proof)
+
+
+def elaborate_finite_claim(source_claim: bytes) -> bytes:
+    """Elaborate a closed instance claim into a foundation certificate."""
+    import json
+
+    from . import wire
+    from .arithmetic_compact import _compact_declarations, _int_literal
+    from .translate import LegacyTranslator, Scope, TypedTerm
+
+    bundle = json.loads(source_claim)
+    if (
+        bundle["format"] != "logos-proof-v1"
+        or bundle["theory"] != "logos-core-v1"
+        or bundle["declarations"] or bundle["lemmas"] or bundle["custom_axioms"]
+        or bundle["name"] not in {"finite_graph", "finite_safety", "finite_temporal"}
+    ):
+        raise ValueError("expected a closed finite-domain claim")
+
+    def integer(translator, node, scope):
+        return TypedTerm(_int_literal(int(node["value"])), wire.global_("Int"), 0)
+
+    translator = LegacyTranslator(term_handlers={"int": integer})
+    for declaration in _compact_declarations():
+        translator.add(declaration)
+    scope = Scope()
+    target_type, _ = translator.formula(bundle["target"], scope)
+    proof = translator.proof(bundle["proof"], scope)
+    target = bundle["name"]
+    translator.add(wire.theorem(target, target_type, proof.term))
+    return wire.encode(list(translator.declarations.values()), target)

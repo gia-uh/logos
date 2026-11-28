@@ -1,4 +1,7 @@
 from hashlib import sha256
+import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -6,12 +9,15 @@ from book.examples.graph_reachability import example_graph, goal_answer, island_
 from examples.request_ack import claim, complete, failure, protocol
 from examples.two_client_lock import INVARIANT, START, VIOLATION, lock_model
 from logos.domains.temporal import TemporalCounterexample
-from logos.foundation_v2.graphs import graph_claim, safety_claim, temporal_claim
+from logos.foundation_v2.graphs import (
+    elaborate_finite_claim, graph_claim, safety_claim, temporal_claim,
+)
+from logos.foundation_v2.receipts import ObligationReplayError, check_regenerated_claim
 
 
-def test_frozen_source_claims_reproduce_exact_inputs():
+def _source_claims():
     graph = example_graph()
-    claims = [
+    return [
         graph_claim(graph, goal_answer(graph)),
         graph_claim(graph, island_answer(graph)),
         safety_claim(lock_model(), INVARIANT),
@@ -19,7 +25,11 @@ def test_frozen_source_claims_reproduce_exact_inputs():
         temporal_claim(protocol(), claim, 2, trace=complete),
         temporal_claim(protocol(missing_ack=True), claim, 2, trace=failure, expect=False),
     ]
-    assert [sha256(data).hexdigest() for data in claims] == [
+
+
+
+def test_frozen_source_claims_reproduce_exact_inputs():
+    assert [sha256(data).hexdigest() for data in _source_claims()] == [
         "1f3be31a099211d04f89f6c9a76a67b974466b196991748a78cdaa7b61edadba",
         "fbbec9a927594ccadb155668ebc6dd2ce7601d80310f77e2a46a36b19111514d",
         "15383b17bac6128864ec8a3e0635f1f04e985db84f1e47e365a3902c9fa13df6",
@@ -39,3 +49,35 @@ def test_mutated_domain_inputs_preserve_distinct_claims_and_failures():
     with pytest.raises(TemporalCounterexample) as rejected:
         temporal_claim(protocol(missing_ack=True), claim, 2)
     assert rejected.value.trace == failure
+
+
+def test_foundation_replays_exact_source_claims_and_rejects_changed_stamp(tmp_path):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    pytest.importorskip("logos.foundation_v2.translate")
+    pytest.importorskip("logos.foundation_v2.arithmetic_compact")
+    options = {"checker": Path(checker), "cwd": tmp_path}
+
+    regenerated_claims = _source_claims()
+    independent_claims = _source_claims()
+    for original, independent in zip(regenerated_claims, independent_claims, strict=True):
+        expected = elaborate_finite_claim(original)
+        supplied = elaborate_finite_claim(independent)
+        result = check_regenerated_claim(expected, supplied, **options)
+        assert json.loads(result.judgment_json)["assumptions"] == []
+
+    original = regenerated_claims[0]
+    bundle = json.loads(original)
+    stamp = bundle["target"]
+    while stamp["tag"] == "and":
+        stamp = stamp["left"]
+    value = stamp["left"]["value"]
+    assert int(value).bit_length() >= 250
+    changed_value = str(int(value) ^ 1)
+    # This changes the target and all copies of the stamp in the proof.
+    mutated = json.dumps(bundle).replace(f'"{value}"', f'"{changed_value}"').encode()
+    candidate = elaborate_finite_claim(mutated)
+    check_regenerated_claim(candidate, candidate, **options)
+    with pytest.raises(ObligationReplayError, match="differs from regenerated source"):
+        check_regenerated_claim(elaborate_finite_claim(original), candidate, **options)
