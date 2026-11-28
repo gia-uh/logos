@@ -176,8 +176,23 @@ def _row_complement(rank, row, indicator):
     return row_complement
 
 
+_FOLDS_CACHE = None
+_LAWS_CACHE = None
+
+
+def _rectangle_folds():
+    """The rectangle folds, built once per process."""
+    global _FOLDS_CACHE
+    if _FOLDS_CACHE is None:
+        _FOLDS_CACHE = _folds()
+    return _FOLDS_CACHE
+
+
 def _rectangle_laws():
-    weight, rank, row, rowsum, colsum, rowmajor, colmajor = _folds()
+    global _LAWS_CACHE
+    if _LAWS_CACHE is not None:
+        return _LAWS_CACHE
+    weight, rank, row, rowsum, colsum, rowmajor, colmajor = _rectangle_folds()
     indicator = _indicator_complement(weight)
     row_complement = _row_complement(rank, row, indicator)
 
@@ -444,8 +459,9 @@ def _rectangle_laws():
             p, p.goal, first, transported_left, p.symm(second), transported_right,
         )
 
-    return (
+    _LAWS_CACHE = (
         indicator, row_complement, rowsum_agrees_rank, colsum_agrees_row,
         colmajor_zero, column_increment, rectangle_fubini, left_transport, right_transport,
         rectangle_transport,
     )
+    return _LAWS_CACHE
