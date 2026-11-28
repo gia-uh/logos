@@ -29,6 +29,28 @@ is given. At index \(k + 1\), the path hypothesis supplies the edge from
 closure to that edge and membership. Taking `end = length(path) - 1` gives
 membership of the final vertex.
 
+Here is the induction block from the Python proof. The facts named
+`vertices`, `edges`, `closed` and `start` come from the theorem's premises.
+
+```python
+with p.induction(end, nonnegative=nonnegative) as induction:
+    with induction.base() as base:
+        p.assume(lit(0) < length(path))
+        base.finish(start)
+    with induction.step() as step:
+        k = step.variable
+        next_in_path = p.assume(k + 1 < length(path))
+        here_in_path = p.linear(k < length(path), using=[next_in_path])
+        k_nonnegative = p.order("not_lt_le", k, 0, using=[step.nonnegative])
+        next_nonnegative = p.linear(lit(0) <= k + 1, using=[k_nonnegative])
+        here = p.apply(vertices, k, k_nonnegative, here_in_path)
+        there = p.apply(vertices, k + 1, next_nonnegative, next_in_path)
+        edge = p.apply(edges, k, k_nonnegative, next_in_path)
+        member = p.apply(step.hypothesis, here_in_path)
+        step.finish(p.apply(closed, nth(path, k), nth(path, k + 1),
+                            here, there, edge, member))
+```
+
 ```python
 from logos import check, export_proof
 from logos.domains.graph_theory import path_membership_transport
@@ -39,6 +61,71 @@ export_proof(path_membership_transport, "path-transport.logos")
 
 ```bash
 logos check --strict path-transport.logos
+```
+
+## Color a tree by adding back its leaves
+
+Here a tree is a nonempty finite simple undirected graph that is connected and
+has no cycle. The singleton tree is allowed. Choose any root and number the
+vertices with the root first and each parent before its children. The sequence
+`parents` records the parent of each nonroot vertex. The root slot is unused.
+Each edge is an unordered pair consisting of a nonroot vertex and its parent.
+
+This presentation covers the stated convention. Connectedness gives a simple
+path from the root to each vertex. Two distinct simple paths with the same
+endpoints would contain a cycle between a divergence and a subsequent meeting,
+so the root path is unique. For each nonroot vertex, choose its predecessor
+on that path as its parent. Deleting any edge disconnects its two endpoints,
+because another route between them would give a cycle. The endpoint on the
+side away from the root therefore has the other endpoint as its parent.
+Ordering vertices by increasing root distance, with arbitrary ties, gives
+a bijection in which each parent precedes its child and every edge occurs.
+Conversely, following decreasing parent indices reaches the root, and the
+largest index on a cycle would have two smaller neighbors. Each nonroot vertex
+has just one smaller neighbor, so the presentation is connected and acyclic.
+
+`color_parent_tree_prefix` takes an arbitrary valid parent sequence and a
+nonempty prefix length. Its witness is a sequence of colors of the same
+length. The checked conclusion gives a bit at every vertex and different
+colors at the two ends of every parent edge. For the base case, give the
+lone root color `0`. In the step, take the old coloring, keep every old
+entry, and append `1 - colors[parent]`. The last vertex in the new prefix
+has only its parent as a neighbor in that prefix, so only that one edge
+needs a new argument. The Python proof uses the old witness through a
+continuation that extends the coloring before passing it on. Its final
+derivation introduces the existential coloring witness in the normal way.
+
+The extension itself builds the sequence and obtains both correctness
+facts. `_append_bit` checks that appending a bit preserves the palette, and
+`_append_leaf_edges` checks both the old edges and the new parent edge.
+
+```python
+bit = lit(1) - nth(colors, parent)
+grown = _append(colors, bit)
+lower = p.linear(lit(0) <= bit, using=[parent_color.right()])
+upper = p.linear(bit <= 1, using=[parent_color.left()])
+grown_bits = p.apply(_append_bit, colors, bit, bits, lower, upper)
+grown_edges = p.apply(_append_leaf_edges, parents, colors, parent_order,
+                      prefix_positive, grows, bits, edges)
+```
+
+The first certificate checks the parent-sequence theorem. A second theorem,
+`color_graph_with_parent_numbering`, takes a numbering that maps every original
+edge to a parent edge. It checks that the colors read through that numbering
+give a bit to every original vertex and different bits at every original edge.
+The mathematical coverage argument above supplies the existence of that
+numbering.
+
+```python
+from logos import check, export_proof
+from logos.domains.graph_theory import color_parent_tree_prefix
+
+check(color_parent_tree_prefix)
+export_proof(color_parent_tree_prefix, "tree-coloring.logos")
+```
+
+```bash
+logos check --strict tree-coloring.logos
 ```
 
 ## Instance-specific example: a finite reachability query
@@ -379,3 +466,17 @@ The separator for `d` contains exactly the vertices reachable from `a`. Once
 `c` is reachable it must be in the set, and closure then keeps `b` there too.
 Deleting `c -> b` leaves the reachable set `{a, b, c}` and does not open a route
 to `d`; the ranks only show that this acyclic version has no cycle.
+
+## Apply the general theorems to finite data
+
+The companion `general_graph_proofs.py` applies the transport theorem to the
+induced subgraph on the fixture's path vertices. It uses the separator supplied
+by the fixture as the closed set, restricted to that subgraph. It also applies
+the parent-tree theorem to a four-vertex tree and checks the returned colors
+`(0, 1, 1, 0)` against each actual parent edge.
+
+```bash
+python book/examples/general_graph_proofs.py .
+logos check --strict path-fixture.logos
+logos check --strict tree-fixture.logos
+```
