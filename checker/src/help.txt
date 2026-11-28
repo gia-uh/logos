@@ -9,6 +9,10 @@ Usage:
   logos inspect [--json|--markdown] [--strict] <FILE>
 
 FILE is a UTF-8 .logos proof file. Use - to read standard input.
+The v2 format (logos-proof-v2, logos-foundation-v1) reports the checked
+theorem type, reachable postulates and any unverified program reference.
+On v2, check and inspect return the same judgment in text or JSON.
+The following trace and examples use the historical logos-proof-v1 format.
 Check prints the derived statement, theory and used custom axioms.
 Inspect prints a readable trace by default, with rule explanations and premises.
 Use inspect --json for structured conclusions, shared scopes, exact provenance,

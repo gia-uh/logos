@@ -1276,7 +1276,8 @@ def laws(cold, recipient, evidence, env, offline):
     ).stdout)
     published = contract["proof_format"]["core_laws"]
     assert contract["protocol_version"] == 1
-    assert contract["proof_formats"] == ["logos-proof-v1"]
+    assert contract["proof_formats"] == ["logos-proof-v1", "logos-proof-v2"]
+    assert contract["foundation_v2"]["protocol_version"] == 2
     assert len(published) == len(set(published)) == len(LAWS)
     assert set(published) == set(LAWS)
 
@@ -1613,7 +1614,8 @@ def main():
             if line.strip() == "logos commands --json":
                 contract = json.loads(reply.stdout)
                 assert contract["protocol_version"] == 1
-                assert contract["proof_formats"] == ["logos-proof-v1"]
+                assert contract["proof_formats"] == ["logos-proof-v1", "logos-proof-v2"]
+                assert contract["foundation_v2"]["protocol_version"] == 2
                 assert "steps" in contract["commands"]["inspect"]
                 guidance = " ".join(contract["commands"]["inspect"]["human_proof_guidance"])
                 assert "Group routine rewrites" in guidance and "Omit internal step IDs" in guidance

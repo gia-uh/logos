@@ -24,7 +24,10 @@ fn the_published_inventory_is_versioned_and_unique() {
     let commands: Value =
         serde_json::from_str(include_str!("../src/commands.json")).expect("commands.json parses");
     assert_eq!(commands["protocol_version"], 1);
-    assert_eq!(commands["proof_formats"], json!(["logos-proof-v1"]));
+    assert_eq!(
+        commands["proof_formats"],
+        json!(["logos-proof-v1", "logos-proof-v2"])
+    );
     assert_eq!(commands["theories"], json!(["logos-core-v1"]));
     let published = commands["proof_format"]["core_laws"]
         .as_array()

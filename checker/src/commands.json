@@ -1,7 +1,8 @@
 {
   "protocol_version": 1,
   "proof_formats": [
-    "logos-proof-v1"
+    "logos-proof-v1",
+    "logos-proof-v2"
   ],
   "theories": [
     "logos-core-v1"
@@ -103,6 +104,15 @@
     "1": "Verification rejected or I/O failed",
     "2": "Invalid command or arguments",
     "3": "Valid proof with custom axioms denied by strict policy"
+  },
+  "foundation_v2": {
+    "format": "logos-proof-v2",
+    "foundation": "logos-foundation-v1",
+    "protocol_version": 2,
+    "commands": "check and inspect return the same judgment; Markdown is legacy only",
+    "success": "{protocol_version, format, foundation, status, target, type, assumptions, unverified_program_ref}",
+    "assumptions": "Reachable postulates as {id, type, origin}; --strict requires zero",
+    "wire_contract": "https://github.com/gia-uh/logos/blob/main/checker/foundation/wire-v2.md"
   },
   "proof_format": {
     "encoding": "UTF-8 JSON, unknown fields and tags rejected",

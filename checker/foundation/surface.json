@@ -1,0 +1,28 @@
+{
+  "foundation": "logos-foundation-v1",
+  "artifact_format": "logos-proof-v2",
+  "terms": ["var", "global", "universe", "pi", "lambda", "app"],
+  "declarations": ["definition", "theorem", "postulate", "inductive"],
+  "inference": ["scoped lifted locals", "sequential immutable globals", "universe successor", "pi maximum", "annotated lambda", "dependent application", "conversion"],
+  "conversion": ["de Bruijn alpha equality", "beta", "transparent delta", "saturated generated iota"],
+  "universes": {"predicative": true, "cumulative": false, "levels": "checked u32"},
+  "inductives": {
+    "families_per_block": 1,
+    "parameters": "uniform",
+    "recursion": "direct saturated field, no family in indices or parameters",
+    "field_sort": "at most the family sort",
+    "eliminators": "generated and rechecked, concrete output sort, all fields before hypotheses"
+  },
+  "assumptions": {"scope": "reachable checked declaration graph", "strict": "zero postulates"},
+  "tcb": [
+    "checker/src/main.rs and the v2 parser, checker, generator and reducer in checker/src/foundation/",
+    "checker/Cargo.toml and checker/Cargo.lock, Rust toolchain, serde and transitive locked dependencies",
+    "native build, installation and discovery, including repository configuration, CI and packaging",
+    "checker/foundation/ specification, wire contract and governance, plus the base-trusted workflow"
+  ],
+  "excluded_from_native_judgment": [
+    "legacy proof rules reached only through explicit v1 dispatch",
+    "Python elaboration, VC generation, source and receipt association"
+  ],
+  "freeze": "Default-deny paths outside explicitly classified frontend and documentation directories. Final migration freeze requires corpus evidence and owner action."
+}
