@@ -6,6 +6,7 @@ import re
 
 from . import wire as w
 from .legacy_functions import _bind_functions, _call
+from .legacy_least import least_handler
 from .legacy_pairs import _pair_sort, _pair_value
 from .legacy_sequence import _SEQUENCE_LAW_ARITY, _sequence_law
 from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm, _decimal, _globals, _spine
@@ -569,6 +570,7 @@ def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handle
         term_handlers={"int": _literal, "value": _value, "app": _call,
                        **dict.fromkeys(_OPERATIONS, _operation), **(term_handlers or {})},
         proof_handlers={"core_law": _law, "induction": _signed_induction, "linear": _linear,
+                        "least": least_handler,
                         "recursor_base": _recursor_equation, "recursor_step": _recursor_equation,
                         **(proof_handlers or {})},
         bundle_handlers={"functions": _bind_functions, **(bundle_handlers or {})},

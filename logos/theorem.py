@@ -316,6 +316,12 @@ def check(thm, *, format=FOUNDATION_FORMAT, strict=False, translator_factory=Non
         raise TypeError(
             f"logos.check: expected Theorem or _GroundProof, got {type(thm).__name__!r}"
         )
+    from logos.contracts import ProgramTheorem
+
+    if isinstance(thm, ProgramTheorem):
+        if format != FOUNDATION_FORMAT or translator_factory is not None:
+            raise LogosProofError("select program proof checking through its domain provider")
+        return thm.check()
     if format != FOUNDATION_FORMAT:
         raise LogosProofError(f"unsupported verification format {format!r}")
     from logos import evidence_cache
