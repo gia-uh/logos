@@ -390,3 +390,36 @@ def _prove_singleton_simple_path(p, order, adjacency, u):
     distinct = p.apply(_singleton_distinct, u)
     return p.and_intro(p.and_intro(nonempty, p.and_intro(first, last)),
                        p.and_intro(valid, p.and_intro(edges, distinct)))
+
+
+@logos.theorem
+def _extend_simple_path(order: Int, adjacency: Seq, path: Seq, u: Int, v: Int, w: Int):
+    return chain(_simple_path(order, adjacency, path, u, v), _vertex(order, w),
+                 _avoids(path, w), _edge(order, adjacency, v, w),
+                 _simple_path(order, adjacency, _append(path, w), u, w))
+
+
+@_extend_simple_path.proof
+def _prove_extend_simple_path(p, order, adjacency, path, u, v, w):
+    old = p.assume(_simple_path(order, adjacency, path, u, v))
+    vertex = p.assume(_vertex(order, w))
+    fresh = p.assume(_avoids(path, w))
+    edge = p.assume(_edge(order, adjacency, v, w))
+    size = length(path)
+    grown = _append(path, w)
+    old_endpoints = old.left().right()
+    nonempty = old.left().left()
+    grown_size = _append_length(p, path, w)
+    grown_nonempty = p.linear(lit(0) < length(grown), using=[nonempty, grown_size])
+    first = _read_old(p, path, w, lit(0), p.linear(lit(0) <= 0), nonempty)
+    first = p.trans(first, old_endpoints.left())
+    index = _linear_eq(p, size, length(grown) - 1, grown_size)
+    last = _rewrite(p, index, _read_last(p, path, w), lambda j: nth(grown, j) == w)
+    new_vertices = p.apply(_extend_path_vertices, order, path, w, old.right().left(), vertex)
+    edge = _rewrite(p, p.symm(old_endpoints.right()), edge,
+                    lambda x: _edge(order, adjacency, x, w))
+    new_edges = p.apply(_extend_path_edges, order, adjacency, path, w, old.right().right().left(), edge)
+    distinct = p.apply(_extend_distinct_vertices, path, w, old.right().right().right(), fresh)
+    distinct = _rewrite(p, p.symm(grown_size), distinct, lambda n: _distinct_vertices(grown, n))
+    return p.and_intro(p.and_intro(grown_nonempty, p.and_intro(first, last)),
+                       p.and_intro(new_vertices, p.and_intro(new_edges, distinct)))
