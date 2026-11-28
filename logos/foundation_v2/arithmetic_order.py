@@ -38,29 +38,27 @@ def _lexicographic(high, low):
     return _ordering_cases(_CMP, _LT, low, _GT, high)
 
 
-def _compare_positive(a, b):
+def _positive_comparison_methods():
+    result = _pi(_POSITIVE, lambda _: _CMP)
+
     def compare_low(low, high_comparison, right):
         return _app("Order.lex", high_comparison, _app("Digit.compare", low, _app("Positive.low", right)))
 
-    return _app(_positive_induct(
-        lambda _: _pi(_POSITIVE, lambda _: _CMP),
-        [
-            _lambda(_POSITIVE, lambda p: compare_low(
-                _digit(n), _magnitude_cases(_CMP, _EQ, lambda _: _LT, _app("Positive.high", p)), p,
-            ))
-            for n in range(1, 8)
-        ],
-        lambda low, high, previous: _lambda(
-            _POSITIVE, lambda p: compare_low(
-                low,
-                _magnitude_cases(
-                    _CMP, _GT, lambda upper: _app(previous, upper), _app("Positive.high", p),
-                ),
-                p,
-            ),
-        ),
-        a,
-    ), b)
+    terminal = _lambda(_DIGIT, lambda low: _lambda(_POSITIVE, lambda p: compare_low(
+        low, _magnitude_cases(_CMP, _EQ, lambda _: _LT, _app("Positive.high", p)), p,
+    )))
+    more = _lambda(_DIGIT, lambda low: _lambda(_POSITIVE, lambda _: _lambda(
+        result, lambda previous: _lambda(_POSITIVE, lambda p: compare_low(
+            low, _magnitude_cases(_CMP, _GT, lambda upper: _app(previous, upper), _app("Positive.high", p)),
+            p,
+        )),
+    )))
+    return result, terminal, more
+
+
+def _compare_positive(a, b):
+    result, terminal, more = _positive_comparison_methods()
+    return _app("Positive.fold", result, a, terminal, more, b)
 
 
 def _compare_magnitude(a, b):

@@ -51,3 +51,33 @@ def _positive_fold_equivalence():
 def _fold_equivalence_declarations():
     """Require the shared logic.Eq.0 family and eliminator."""
     return [_positive_fold_equivalence()]
+
+
+def _positive_comparison_equivalence():
+    from .arithmetic_order import _CMP, _positive_comparison_methods
+
+    result, terminal, step = _positive_comparison_methods()
+
+    def direct(a):
+        return _direct_fold(result, a, terminal, step)
+
+    def folded(a):
+        return _app("Positive.fold", result, a, terminal, step)
+
+    def comparison(a, b):
+        return _app("Positive.compare", a, b)
+
+    def claim(a, b):
+        return _eq(_CMP, comparison(a, b), _app(direct(a), b))
+
+    def proof(a, b):
+        return _transport(
+            result, folded(a), direct(a), _app("Positive.foldAgrees", result, terminal, step, a),
+            lambda method: _eq(_CMP, comparison(a, b), _app(method, b)),
+            _refl(_CMP, comparison(a, b)),
+        )
+
+    return _theorem(
+        "Positive.compareFoldAgrees", _pi(_POSITIVE, lambda a: _pi(_POSITIVE, lambda b: claim(a, b))),
+        _lambda(_POSITIVE, lambda a: _lambda(_POSITIVE, lambda b: proof(a, b))),
+    )

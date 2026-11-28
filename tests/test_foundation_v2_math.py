@@ -566,3 +566,16 @@ def test_compact_difference_self(tmp_path):
                 eliminator for eliminator in declaration["eliminators"] if eliminator["sort"] == 0
             ]
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_positive_comparison_agrees_with_direct_digit_recursion(tmp_path):
+    from logos.foundation_v2.arithmetic_fold import (
+        _fold_equivalence_declarations, _positive_comparison_equivalence,
+    )
+
+    target = _positive_comparison_equivalence()
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _fold_equivalence_declarations() + [target], [target["id"]],
+    )
+    _replay(tmp_path, declarations[:-1], target)
