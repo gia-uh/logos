@@ -248,7 +248,7 @@ def _logic_fixture():
     ]
 
 
-@pytest.mark.parametrize("law", ["lt_to_le", "lt_dne", "lt_decidable", "lt_irrefl", "eq_symm"])
+@pytest.mark.parametrize("law", ["lt_to_le", "lt_dne", "lt_decidable", "lt_irrefl", "eq_symm", "add_zero", "mul_one"])
 def test_universal_order_and_equality_laws(tmp_path, law):
     from logos.foundation_v2.arithmetic import _global, _pi
     from logos.foundation_v2.arithmetic_equality import _equality_declarations
@@ -276,6 +276,11 @@ def test_universal_order_and_equality_laws(tmp_path, law):
     expected_type = _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b)))
     if law == "lt_irrefl":
         expected_type = _pi(_INT, lambda a: _pi(_app("Int.lt", a, a), lambda _: _global("logic.False")))
+    if law in {"add_zero", "mul_one"}:
+        operation, value = ("Int.add", 0) if law == "add_zero" else ("Int.mul", 1)
+        expected_type = _pi(_INT, lambda a: _app(
+            "logic.Eq.0", _INT, _app(operation, a, _compact_int(value)), a,
+        ))
     assert target["type"] == expected_type
     _replay(tmp_path, declarations[:-1], target)
 

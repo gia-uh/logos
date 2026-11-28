@@ -1,6 +1,6 @@
 """Propositional equality proofs over compact integers."""
 
-from .arithmetic import _INT, _app, _lambda, _pi, _theorem
+from .arithmetic import _INT, _app, _int_literal, _lambda, _pi, _theorem
 
 
 def _int_eq(a, b):
@@ -27,4 +27,13 @@ def _eq_symm():
 
 def _equality_declarations():
     """Require logic.Eq.0 with elim.0 from the shared Prelude."""
-    return [_eq_symm()]
+    return [_eq_symm(), _right_identity("add_zero", "Int.add", 0), _right_identity("mul_one", "Int.mul", 1)]
+
+
+
+def _right_identity(identifier, operation, value):
+    return _theorem(
+        identifier,
+        _pi(_INT, lambda a: _int_eq(_app(operation, a, _int_literal(value)), a)),
+        _lambda(_INT, lambda a: _app("logic.Eq.0.refl", _INT, a)),
+    )

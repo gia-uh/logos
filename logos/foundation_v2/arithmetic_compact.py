@@ -308,7 +308,7 @@ def _difference(a, b):
     )
 
 
-def _add_int(a, b):
+def _add_int_general(a, b):
     return _int_cases(
         _INT,
         lambda x: _int_cases(
@@ -324,6 +324,17 @@ def _add_int(a, b):
             b,
         ),
         a,
+    )
+
+
+def _add_int(a, b):
+    def add_nonzero(_):
+        return _app("Int.addGeneral", a, b)
+
+    return _int_cases(
+        _INT,
+        lambda n: _magnitude_cases(_INT, a, add_nonzero, n),
+        add_nonzero, b,
     )
 
 
@@ -351,6 +362,7 @@ def _compact_add_declarations():
         _curried_definition("Int.subtractLow", (_DIGIT, _DIGIT, _INT), _INT, _subtract_low),
         _curried_definition("Positive.difference", (_POSITIVE, _MAGNITUDE), _INT, _difference_positive),
         _curried_definition("Int.difference", (_MAGNITUDE, _MAGNITUDE), _INT, _difference),
+        _curried_definition("Int.addGeneral", (_INT, _INT), _INT, _add_int_general),
         _curried_definition("Int.add", (_INT, _INT), _INT, _add_int),
         _curried_definition("Int.sub", (_INT, _INT), _INT, lambda a, b: _app("Int.add", a, _app("Int.neg", b))),
     ]
@@ -477,14 +489,32 @@ def _floor_with_magnitudes(negative, numerator, denominator):
     return _magnitude_cases(_INT, _int_literal(0), positive_denominator, denominator)
 
 
+def _multiply_int(a, b):
+    default = _app("Int.mulGeneral", a, b)
+
+    return _int_cases(
+        _INT,
+        lambda n: _magnitude_cases(
+            _INT, _int_literal(0),
+            lambda p: _positive_induct(
+                lambda _: _INT, [a, *([default] * 6)],
+                lambda low, high, ih: default, p,
+            ),
+            n,
+        ),
+        lambda _: default, b,
+    )
+
+
 def _compact_product_declarations():
     return [
         _curried_definition("Magnitude.scaleDigit", (_DIGIT, _MAGNITUDE), _MAGNITUDE, _scale_digit),
         _curried_definition("Magnitude.mul", (_MAGNITUDE, _MAGNITUDE), _MAGNITUDE, _mul_magnitude),
         _curried_definition(
-            "Int.mul", (_INT, _INT), _INT,
+            "Int.mulGeneral", (_INT, _INT), _INT,
             lambda a, b: _signed_magnitudes(a, b, _multiply_with_magnitudes),
         ),
+        _curried_definition("Int.mul", (_INT, _INT), _INT, _multiply_int),
         _inductive("Magnitude.divResult", [
             ("Magnitude.divPair", (_MAGNITUDE, _MAGNITUDE), ()),
         ]),
