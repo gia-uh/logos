@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from logos.foundation_v2.arithmetic import (
-    _INT, _app, _inductive, _int_literal, _required_declarations, _theorem,
+    _INT, _app, _arithmetic_declarations, _inductive, _int_literal, _required_declarations, _theorem,
 )
 from logos.foundation_v2.arithmetic_compact import _integer_declarations
 from logos.foundation_v2.arithmetic_compact import _int_literal as _compact_int
@@ -156,15 +156,7 @@ def test_compact_signed_arithmetic(tmp_path, operation, calculate, a, b):
 @pytest.mark.parametrize("a,b", [(0, -3), (7, 3), (-7, 3), (7, -3), (-7, -3), (6, -3), (-6, 3), (1, -3), (169, 7), (-101, 19)])
 @pytest.mark.parametrize("operation,calculate", [("Int.mul", lambda a, b: a * b), ("Int.div", lambda a, b: a // b)])
 def test_compact_product_and_quotient(tmp_path, operation, calculate, a, b):
-    from logos.foundation_v2.arithmetic_compact import (
-        _compact_add_declarations, _compact_declarations, _compact_product_declarations,
-        _compact_step_declarations, _int_literal,
-    )
-
-    declarations = (
-        _compact_declarations() + _compact_step_declarations() +
-        _compact_add_declarations() + _compact_product_declarations()
-    )
+    declarations = _required_declarations(_arithmetic_declarations(), [operation])
     _int_conversion(
         tmp_path, declarations, _app(operation, _int_literal(a), _int_literal(b)),
         calculate(a, b), literal=_int_literal,
@@ -267,7 +259,7 @@ def test_universal_order_and_equality_laws(tmp_path, law):
         return _pi(_app("logic.Eq.0", _INT, a, b), lambda _: _app("logic.Eq.0", _INT, b, a))
 
     declarations = _required_declarations(
-        _logic_fixture() + _integer_declarations() + _order_declarations()
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
         + _logic_order_declarations() + _equality_declarations(),
         [law],
     )
@@ -344,7 +336,7 @@ def test_exact_stamp_arithmetic_and_order_share_one_checked_environment(tmp_path
              _app(f"{equal}.refl", _INT, quotient), _global("Order.tt")),
     )
     prelude = _required_declarations(
-        _logic_fixture() + _integer_declarations() + _order_declarations(),
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations(),
         ["logic.And.0.0.intro", "logic.Eq.0.refl", "Int.div", "Int.lt"],
     )
     assert [d["id"] for d in prelude].count("Int") == 1
@@ -435,7 +427,7 @@ def test_neutral_zero_bound_laws(tmp_path, law):
     from logos.foundation_v2.arithmetic_order_dual import _zero_order_declarations
 
     declarations = _required_declarations(
-        _logic_fixture() + _integer_declarations() + _order_declarations() + _zero_order_declarations(),
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations() + _zero_order_declarations(),
         [law],
     )
     target = declarations[-1]
@@ -453,3 +445,38 @@ def test_neutral_zero_bound_laws(tmp_path, law):
     assert target["id"] == law
     assert target["type"] == _pi(_INT, claim)
     _replay(tmp_path, declarations[:-1], target)
+
+
+def test_open_addition_congruence_from_frozen_row_30(tmp_path):
+    from logos.foundation_v2.arithmetic import _arrow, _lambda, _pi
+    from logos.foundation_v2.arithmetic_induction import _eq, _refl, _transport
+
+    def variables(make, continuation):
+        return make(_INT, lambda a: make(_INT, lambda b: make(_INT, lambda c: continuation(a, b, c))))
+
+    def claim(a, b, c):
+        return _arrow(_eq(_INT, a, b), _eq(_INT, _app("Int.add", a, c), _app("Int.add", b, c)))
+
+    fn = _arrow(_INT, _INT)
+
+    def generic_type(f):
+        return _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(
+            _eq(_INT, a, b), _eq(_INT, _app(f, a), _app(f, b)),
+        )))
+
+    def generic_proof(f):
+        return _lambda(_INT, lambda a: _lambda(_INT, lambda b: _lambda(
+            _eq(_INT, a, b), lambda equality: _transport(
+                _INT, a, b, equality,
+                lambda x: _eq(_INT, _app(f, a), _app(f, x)), _refl(_INT, _app(f, a)),
+            ),
+        )))
+
+    generic = _theorem("Test.genericCongruence", _pi(fn, generic_type), _lambda(fn, generic_proof))
+
+    def proof(a, b, c):
+        return _app("Test.genericCongruence", _lambda(_INT, lambda x: _app("Int.add", x, c)), a, b)
+
+    declarations = _required_declarations(_logic_fixture() + _arithmetic_declarations() + [generic], ["Test.genericCongruence", "Int.add"])
+    target = _theorem("Test.openAddCongruence", variables(_pi, claim), variables(_lambda, proof))
+    _replay(tmp_path, declarations, target)
