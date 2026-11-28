@@ -41,6 +41,7 @@ METHODS = {
     "Goal": "with_hyp with_statement",
     "FiniteTransitionSystem": "export_safety verify_safety replay_violation",
     "TemporalModel": "evaluate export_claim verify_claim",
+    "DirectedGraph": "outgoing replay separates explain order_increases export verify",
 }
 EXTENSIONS = {
     "logos.authoring": "ProofContext Fact",
@@ -280,6 +281,12 @@ def render():
                  "[Checked request and acknowledgement protocol](will-the-request-be-acknowledged.html).\n\n")
     module = "logos.domains.temporal"
     for name in ("Formula", "Trace", "TemporalCounterexample", "TemporalModel"):
+        _, node = resolve(module, name)
+        lines.extend(render_entry(module, name, node))
+    lines.append("## Finite directed graphs\n\n"
+                 "[Paths and separators you can replay](what-can-you-reach.html).\n\n")
+    module = "logos.domains.graphs"
+    for name in ("DirectedGraph", "GraphPath", "Reachability", "path_order_lemma", "check_all"):
         _, node = resolve(module, name)
         lines.extend(render_entry(module, name, node))
     return "".join(lines).rstrip() + "\n"

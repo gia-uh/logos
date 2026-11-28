@@ -25,6 +25,8 @@ The project is [`scriptorium.yaml`](scriptorium.yaml). The chapters are under
 | `12-binary-search.md` | User Guide | Declarative clauses, a checked caller, a weak and a branch-sensitive postcondition, named invariants, bounds, variant and a precondition counterexample |
 | `13-production-contract.md` | User Guide | A standard-library function, source binding, mutation and strict verification |
 | `13a-two-client-lock.md` | User Guide | Finite state models, inductive safety, and a replayable lock violation |
+| `13b-bounded-response.md` | User Guide | Finite-trace temporal claims over the same transition tables |
+| `13c-reachability.md` | User Guide | Finite directed graphs, path and separator witnesses, exact replay, and a checked path-order lemma |
 | `14-developer-guide.md` | Developer Guide | A checked interval domain, the tactic protocol and the portable encoding |
 | `15-api-reference.md` | Reference | Generated public class, function and method inventory |
 
@@ -63,8 +65,8 @@ scriptorium render chapters/03-conjunction.md --html
 ```
 
 The chapters are native Scriptorium pages: they use `{run}` and `{run continue}`
-blocks, and the two contract lessons use `{export=...}` blocks that write the
-real module before the chapter imports it. The generated file is not a copy of
+blocks, and the contract and reachability lessons use `{export=...}` blocks that
+write the real module before the chapter imports it. The generated file is not a copy of
 the page: it is the page's own block, written out by the render, so the reader
 reads exactly the module the checker binds. `book/examples/` holds those
 generated modules; `scriptorium tangle --test` fails if they drift from the

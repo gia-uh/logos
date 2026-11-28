@@ -41,7 +41,7 @@ is carried to the new page rather than dropped.
 | `/guide/examples/infinitely-many-primes.html` | `/one-more-prime-always.html` |
 | `/guide/examples/knights-knaves.html` | `/extend-the-checked-language-with-a-domain.html` |
 | `/guide/examples/data-structures.html` | `/a-contract-on-code-that-ships.html` |
-| `/a-finite-graph-you-can-audit.html` | `/binary-search-all-the-way-down.html` |
+| `/a-finite-graph-you-can-audit.html` | `/what-can-you-reach.html` |
 | `/reference/api.html` | `/public-api-reference.html` |
 
 ## Reference content
