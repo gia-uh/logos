@@ -136,3 +136,88 @@ def test_source_code_mutation_invalidates_generated_conditions(monkeypatch):
     monkeypatch.setattr(signed_quotient, "__code__", (lambda: -3).__code__)
     with pytest.raises(LogosContractError, match="code object"):
         source_obligations(signed_quotient)
+
+
+def test_signed_floor_source_proves_exact_vc_and_rejects_truncation(tmp_path):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    wire = pytest.importorskip("logos.foundation_v2.wire")
+    translator_module = pytest.importorskip("logos.foundation_v2.translate")
+    arithmetic = pytest.importorskip("logos.foundation_v2.arithmetic")
+
+    from logos.foundation_v2.programs import check_program
+    from logos.kernel import Refl
+    from logos.portable import artifact_bytes
+
+    from book.examples.graph_reachability import example_graph, goal_answer
+    from logos.foundation_v2.graphs import elaborate_finite_claim, graph_claim
+    from logos.foundation_v2.receipts import check_regenerated_claim
+
+    integer = wire.global_("Int")
+    programs = []
+
+    def literal(value):
+        return translator_module.TypedTerm(arithmetic._int_literal(value), integer, 0)
+
+    def unary(translator, node, scope):
+        arg = translator.term(node["operand"], scope)
+        return translator_module.TypedTerm(
+            wire.app(wire.global_("Int.neg"), arg.term), integer, 0,
+        )
+
+    def divide(translator, node, scope):
+        arguments = [translator.term(node[key], scope).term for key in ("left", "right")]
+        return translator_module.TypedTerm(
+            wire.app(wire.global_("Int.div"), *arguments), integer, 0,
+        )
+
+    def certificate(answer):
+        def elaborate(name, goal, source_ref):
+            legacy = json.loads(artifact_bytes(name, goal, (), Refl(goal)))
+            translator = translator_module.LegacyTranslator(
+                sort_handlers={"int": lambda *_: (integer, 0)},
+                term_handlers={
+                    "int": lambda _, node, __: literal(int(node["value"])),
+                    "neg": unary, "div": divide,
+                },
+            )
+            required = arithmetic._required_declarations(
+                arithmetic._arithmetic_declarations(),
+                ["Int.div", "Int.neg"],
+            )
+            for entry in required:
+                translator.add(entry)
+            target, _ = translator.formula(legacy["target"], translator_module.Scope())
+            premise = target["body"]["function"]["argument"]
+            proof = wire.lam(integer, wire.lam(premise, translator._refl(literal(answer))))
+            translator.add(wire.theorem(name, target, proof))
+            data = wire.encode(list(translator.declarations.values()), name, program_ref=source_ref)
+            programs.append(data)
+            return ObligationEvidence(data, name, target)
+        return elaborate
+
+    options = {"checker": Path(checker), "cwd": tmp_path}
+    receipt, = check_program(signed_quotient, certificate(-4), **options)
+    checked, = receipt.obligations
+    assert json.loads(checked.judgment_json)["assumptions"] == []
+    with pytest.raises(ObligationReplayError, match="exited 1"):
+        check_program(signed_quotient, certificate(-3), **options)
+
+    graph = example_graph()
+    finite = json.loads(elaborate_finite_claim(graph_claim(graph, goal_answer(graph))))
+    signed = json.loads(programs[0])
+    declarations = {entry["id"]: entry for entry in finite["declarations"]}
+    for entry in signed["declarations"]:
+        assert declarations.setdefault(entry["id"], entry) == entry
+    left = declarations[finite["target"]]
+    right = declarations[signed["target"]]
+    pair = wire.global_("logic.And.0.0")
+    arguments = (left["type"], right["type"])
+    mixed = wire.theorem(
+        "finite_and_signed_floor", wire.app(pair, *arguments),
+        wire.app(wire.global_("logic.And.0.0.intro"), *arguments,
+                 wire.global_(left["id"]), wire.global_(right["id"])),
+    )
+    data = wire.encode([*declarations.values(), mixed], mixed["id"])
+    check_regenerated_claim(data, data, **options)
