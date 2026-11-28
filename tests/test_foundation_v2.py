@@ -504,3 +504,48 @@ def test_legacy_append_singleton_length_replays_the_original_equation():
     proof["args"].reverse()
     with pytest.raises(LogosProofError, match="no checked native concat length"):
         verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_source_bound_legacy_archive_is_checked_from_cli_and_python(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from logos.__main__ import _explicit_source
+
+    pytest.importorskip("logos.foundation_v2.program_first_or_zero")
+    archive = os.environ.get("LOGOS_FIRST_OR_ZERO_ARCHIVE")
+    if archive is None:
+        pytest.skip("set the path to the archived first_or_zero proof")
+    source = Path(__file__).resolve().parents[1] / "book/examples/declarative_calls.py"
+    selection = f"{source}:first_or_zero"
+    raw = Path(archive).read_bytes()
+    with pytest.raises(LogosProofError, match="requires its explicit source"):
+        verify_artifact(raw)
+    with _explicit_source(selection) as function:
+        receipt = verify_artifact(raw, strict=True, source=function)
+        assert "revalidated the supplied source" in logos.portable.inspect_artifact(raw, source=function)
+    native = json.loads(receipt.artifact)
+    assert native["target"] == "exact_first_or_zero"
+    assert native["program_ref"]
+    cli = [sys.executable, "-m", "logos"]
+    destination = tmp_path / "first-v2.logos"
+    result = subprocess.run([*cli, "author", "--strict", "--source", selection, "-", str(destination)],
+                            input=raw, capture_output=True, check=True)
+    assert b"live source and obligations were revalidated" in result.stdout
+    checked = subprocess.run([*cli, "check", "--strict", str(destination)], capture_output=True, check=True)
+    assert b"program reference was not revalidated" in checked.stdout
+
+    malformed = json.loads(raw)
+    malformed["proof"]["id"] = "another_program"
+    result = subprocess.run([*cli, "check", "--strict", "--source", selection, "-"],
+                            input=json.dumps(malformed).encode(), capture_output=True)
+    assert result.returncode == 1
+    assert b"archive differs" in result.stderr
+
+    changed_source = tmp_path / source.name
+    changed_source.write_bytes(source.read_bytes().replace(b"return first(xs)", b"return 0"))
+    result = subprocess.run([*cli, "check", "--strict", "--source", f"{changed_source}:first_or_zero", "-"],
+                            input=raw, capture_output=True)
+    assert result.returncode == 1
+    assert b"source differs" in result.stderr

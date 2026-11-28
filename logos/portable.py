@@ -699,6 +699,8 @@ _PROGRAM_RECEIPT_FORMAT = "logos-program-receipt-v2"
 
 def _foundation_bytes(artifact, data):
     if data.get("format") == FORMAT:
+        if data.get("programs"):
+            raise LogosProofError("legacy program replay requires its explicit source function")
         artifact = import_artifact(artifact)
         data = _decode_artifact(artifact)
     elif data.get("format") != foundation_wire.FORMAT:
@@ -706,9 +708,36 @@ def _foundation_bytes(artifact, data):
     return artifact, data
 
 
-def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
-    """Check native v2 bytes, elaborating legacy evidence when necessary."""
+def _verify_legacy_program(artifact, source):
+    from tempfile import TemporaryDirectory
+
+    if getattr(source, "__logos_function__", None) is None or getattr(source, "__name__", None) != "first_or_zero":
+        raise LogosProofError("no checked legacy program importer for this source function")
+    try:
+        from logos.foundation_v2.program_first_or_zero import _replay_first_or_zero
+    except ModuleNotFoundError as error:
+        if error.name != "logos.foundation_v2.program_first_or_zero":
+            raise
+        raise LogosProofError("checked legacy program import provider is unavailable") from error
+    try:
+        with TemporaryDirectory(prefix="logos-legacy-program-") as scratch:
+            archive = Path(scratch) / "archive.logos"
+            archive.write_bytes(artifact)
+            checked = _replay_first_or_zero(source, archive, checker=Path(_checker_executable()),
+                                            cwd=Path.cwd())
+    except (OSError, TypeError, ValueError) as error:
+        raise LogosProofError(f"could not replay source-bound legacy program: {error}") from error
+    return ProofReceipt(checked.artifact, checked.artifact_sha256)
+
+
+def verify_artifact(artifact: bytes, *, strict: bool = False, source=None) -> ProofReceipt:
+    """Check native v2 bytes or elaborate legacy evidence with an optional live source."""
     data = _decode_artifact(artifact)
+    legacy_program = data.get("format") == FORMAT and bool(data.get("programs"))
+    if source is not None:
+        if not legacy_program:
+            raise LogosProofError("explicit source checking requires a legacy program archive")
+        return _verify_legacy_program(artifact, source)
     if data.get("format") == _PROGRAM_RECEIPT_FORMAT:
         from logos.foundation_v2.receipts_program import _verify_program_receipt
 
@@ -719,8 +748,12 @@ def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
     return ProofReceipt(artifact, sha256(artifact).hexdigest())
 
 
-def inspect_artifact(artifact: bytes) -> str:
+def inspect_artifact(artifact: bytes, *, source=None) -> str:
     """Recheck and render the native judgment, checked type and dependencies."""
+    if source is not None:
+        receipt = verify_artifact(artifact, source=source)
+        return ("The Python frontend revalidated the supplied source and its obligations.\n\n"
+                + inspect_artifact(receipt.artifact))
     data = _decode_artifact(artifact)
     if data.get("format") == _PROGRAM_RECEIPT_FORMAT:
         from logos.foundation_v2.receipts_program import _inspect_program_receipt

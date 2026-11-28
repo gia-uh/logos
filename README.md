@@ -81,6 +81,20 @@ conditions from live source and callees and compare them with the receipt.
 Python performs that source comparison. The Rust checker checks each submitted
 condition and reports its source reference as unverified metadata.
 
+The historical `first_or_zero` program archive also has a source-bound importer.
+Supply the matching trusted Python source file. The frontend executes that
+module, checks the archived target and regenerates its source obligations.
+
+```bash
+python -m logos check --strict --source declarative_calls.py:first_or_zero first_or_zero.logos
+python -m logos author --strict --source declarative_calls.py:first_or_zero first_or_zero.logos migrated.logos
+logos check --strict --json migrated.logos
+```
+
+The last command checks the resulting theorem. Source revalidation is part of
+the `--source` invocation. From Python, pass the live decorated function as
+`source=` to `logos.portable.verify_artifact` or `logos.portable.inspect_artifact`.
+
 ## Describe a puzzle and solve it
 
 On an island, every inhabitant is either a knight who tells the truth or a knave who lies. A tells B, “We are both knaves.” This complete Python example asks the domain to discover their roles and export its proof:
