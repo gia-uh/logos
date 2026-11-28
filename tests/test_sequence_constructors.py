@@ -106,3 +106,19 @@ def test_sorted_boundary_derives_cross_rank(tmp_path, factor, from_left):
     logos.export_proof(theorem, path)
     checked = subprocess.run(["logos", "check", "--strict", path], check=True, capture_output=True, text=True)
     assert "Verified with 0 custom axioms" in checked.stdout
+
+
+@pytest.mark.skipif(shutil.which("logos") is None, reason="install the Rust checker")
+def test_complete_weighted_constructor_equations_replay(tmp_path):
+    from logos._concat_fold import _full_concat_lemma
+    from logos._element_fold import _element_lemmas
+    from logos._prefix_fold import _constant_interval
+
+    weight = lambda value, threshold: value - threshold
+    total, _ = _constant_interval(weight, name="difference_sum", increment=1)
+    for theorem in (*_element_lemmas(total, weight), _full_concat_lemma(total)):
+        theorem.check()
+        path = tmp_path / f"{theorem.name}.logos"
+        logos.export_proof(theorem, path)
+        checked = subprocess.run(["logos", "check", "--strict", path], check=True, capture_output=True, text=True)
+        assert "Verified with 0 custom axioms" in checked.stdout

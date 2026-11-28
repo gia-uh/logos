@@ -638,18 +638,6 @@ pub fn verify(bytes: &[u8]) -> Result<Verified, String> {
     if bundle.programs.len() > MAX_PROGRAMS {
         return Err("proof file has too many programs".into());
     }
-    // Verify callees before callers. A call graph cycle is rejected here, so
-    // no caller can ever use a contract that has not been independently
-    // established by the same artifact.
-    let order = program_order(&bundle.programs)?;
-    for program in order {
-        let path = format!("program:{}", program.id);
-        let result = checker.verify_program(program, &path)?;
-        checker.program_results.insert(program.id.clone(), result);
-        checker
-            .callee_info
-            .insert(program.id.clone(), program.callee_info());
-    }
     for axiom in &bundle.custom_axioms {
         register(&axiom.id, "axiom")?;
         checker.check_proposition(&axiom.statement)?;
@@ -660,6 +648,30 @@ pub fn verify(bytes: &[u8]) -> Result<Verified, String> {
         register(&lemma.id, "lemma")?;
         checker.check_proposition(&lemma.statement)?;
         lemmas.insert(lemma.id.as_str(), lemma);
+    }
+    // Verify callees before callers. A call graph cycle is rejected here, so
+    // no caller can ever use a contract that has not been independently
+    // established by the same artifact.
+    let order = program_order(&bundle.programs)?;
+    for program in order {
+        // A lemma may cite a previously verified program but cannot use
+        // the current program's conclusion to discharge its own conditions.
+        for obligation in &program.obligations {
+            let mut dependencies = Vec::new();
+            obligation.proof.lemma_dependencies(&mut dependencies)?;
+            for id in dependencies {
+                let lemma = lemmas
+                    .get(id)
+                    .ok_or_else(|| format!("unknown theorem reference {id:?}"))?;
+                checker.check_lemmas(lemma, &lemmas)?;
+            }
+        }
+        let path = format!("program:{}", program.id);
+        let result = checker.verify_program(program, &path)?;
+        checker.program_results.insert(program.id.clone(), result);
+        checker
+            .callee_info
+            .insert(program.id.clone(), program.callee_info());
     }
     checker.check_proposition(&bundle.target)?;
     // Check only the lemmas reachable from the target proof, in dependency

@@ -92,10 +92,20 @@ class _PairSearch(_Search):
                         result.append(term)
             return result
 
+        def with_derived_facts(proof):
+            for name, expression, evidence in reversed(derived):
+                proof = Have(name, expression, evidence, proof)
+            return proof
+
         # The outer step introduces an inner sum, so one more pass can expose
         # the defining equations of those newly introduced terms.
-        for _ in range(2):
-            for application in subterms(App):
+        for _ in range(self._equation_rounds()):
+            applications = subterms(App)
+            self._extra_equations(applications, premises, add, depth)
+            result = self._linear_equalities(goal, premises)
+            if result is not None:
+                return with_derived_facts(result)
+            for application in applications:
                 self._expose_equation(application, premises, add, depth)
 
         for quotient in subterms(Div):
@@ -111,9 +121,13 @@ class _PairSearch(_Search):
             proof = super()._antisymmetry(goal, premises, depth)
         if proof is None:
             return None
-        for name, expression, evidence in reversed(derived):
-            proof = Have(name, expression, evidence, proof)
-        return proof
+        return with_derived_facts(proof)
+
+    def _equation_rounds(self):
+        return 2
+
+    def _extra_equations(self, applications, facts, add, depth):
+        pass
 
     def _linear_equalities(self, goal, facts):
         basis = {}

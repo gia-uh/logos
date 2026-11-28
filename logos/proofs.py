@@ -662,8 +662,9 @@ class _Search:
                 if isinstance(fact.expr, Lt) and structural_eq(fact.expr.left, goal.left) and structural_eq(fact.expr.right, goal.right):
                     # a < b -> a <= b, then antisymmetry with b <= a if available.
                     pass
-            if self._antisymmetry(goal, facts, depth) is not None:
-                return self._antisymmetry(goal, facts, depth)
+            result = self._antisymmetry(goal, facts, depth)
+            if result is not None:
+                return result
             raise ProofSearchError(f"cannot prove equality {_show(goal)}")
 
         if isinstance(goal, (Le, Lt)):

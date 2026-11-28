@@ -89,3 +89,25 @@ def _concat_lemmas(total):
     left_prefix.name = f"{total.name}_concat_left_prefix"
     right_prefix.name = f"{total.name}_concat_right_prefix"
     return left_prefix, right_prefix
+
+
+def _full_concat_lemma(total):
+    _, right_prefix = _concat_lemmas(total)
+
+    @logos.theorem
+    def full_concat(xs: Seq, ys: Seq, threshold: Int):
+        joined = _concat(xs, ys)
+        return total(length(joined), joined, threshold) == total(length(xs), xs, threshold) + total(length(ys), ys, threshold)
+
+    @full_concat.proof
+    def prove_full(p, xs, ys, threshold):
+        size = length(ys)
+        nonnegative_size = p.order("length_nonneg", ys)
+        with p.negate(~(size < 0)) as natural:
+            natural.finish(p.linear(False, using=[natural.assumption, nonnegative_size]))
+        by_parts = p.apply(right_prefix, xs, ys, size, threshold, natural.result, p.order("le_refl", size))
+        summed_length = p.order("seq_concat_len", xs, ys)
+        return p.subst(by_parts, p.symm(summed_length))
+
+    full_concat.name = f"{total.name}_concat_full"
+    return full_concat

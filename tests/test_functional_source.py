@@ -136,3 +136,53 @@ def test_nested_helper_edit_changes_the_typed_program_and_the_panel_count(tmp_pa
     exec(compile(mutated, str(submission), "exec"), namespace)
     assert expected == 1
     assert namespace["panel_merge"](list(values)) == -3
+
+
+@pytest.mark.skipif(shutil.which("logos") is None, reason="install the Rust checker")
+def test_savings_merge_preserves_all_weighted_ranks(tmp_path):
+    from pathlib import Path
+
+    from logos._prefix_fold import _constant_interval
+    from logos._weighted_search import _weighted_search_factory
+    from logos.expr import ForallNode, Var
+
+    source = Path(__file__).parent / "fixtures" / "source_binding" / "counting.py"
+    weight = lambda value, threshold: (value - threshold + 2_000_000_000 - 1) // 2_000_000_000
+    rank, _ = _constant_interval(weight, name="conserved_rank", increment=1)
+
+    def keep_elements(xs, result):
+        query = Var("query", int)
+        output = _first(result)
+        return (length(output) == length(xs)) & ForallNode(query, rank(length(output), output, query) == rank(length(xs), xs, query))
+
+    def keep_parts(left, right, result):
+        query = Var("query", int)
+        output = _first(result)
+        return (length(output) == length(left) + length(right)) & ForallNode(
+            query, rank(length(output), output, query) == rank(length(left), left, query) + rank(length(right), right, query),
+        )
+
+    def merged_prefix(variables, cursor):
+        bounds, variant = _merge_pointers(variables, cursor)
+        query = Var("query", int)
+        left, right, output = variables["left"], variables["right"], variables["merged"]
+        conserved = rank(length(output), output, query) == rank(variables["i"], left, query) + rank(variables["j"], right, query)
+        return bounds & ForallNode(query, conserved), variant
+
+    contracts = {
+        "savings_merge": _FunctionTerms(_always, _always),
+        "sorted_savings": _FunctionTerms(_always, keep_elements, measure=length),
+        "combine_savings": _FunctionTerms(_always, keep_parts, (merged_prefix,)),
+    }
+    _, program, programs = _lower_functional_source(source, "savings_merge", contracts)
+    search = _weighted_search_factory(rank, weight)
+    for dependency in reversed(programs):
+        _prove_functional_program(dependency, search=search)
+    statement = program_statement(program)
+    evidence = tmp_path / "conservation.logos"
+    evidence.write_bytes(artifact_bytes(
+        program.name, statement, (), ProgramRef(program, statement), refresh_lemmas=True,
+    ))
+    checked = subprocess.run(["logos", "check", "--strict", evidence], capture_output=True, text=True)
+    assert checked.returncode == 0, checked.stderr
+    assert "Verified with 0 custom axioms" in checked.stdout

@@ -79,11 +79,11 @@ class _SequenceSearch(_PairSearch):
         return proof
 
 
-def _prove_functional_program(program):
+def _prove_functional_program(program, search=_SequenceSearch):
     proofs = {}
     for name, goal in verification_conditions(program).items():
         try:
-            proofs[name] = _SequenceSearch().prove(goal, [])
+            proofs[name] = search().prove(goal, [])
         except ProofSearchError as error:
             raise ProofSearchError(f"{program.name}.{name}: {error}") from error
     program.obligations = proofs
