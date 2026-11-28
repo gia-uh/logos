@@ -15,7 +15,7 @@ import logos
 from logos import Int, Seq
 from logos._prefix_fold import _linear_equality
 from logos.expr import ForallNode, Lit, Var
-from logos.sequence import _concat, _singleton, length, nth
+from logos.sequence import _concat, _singleton, _slice, length, nth
 
 _I = Var("order_i", int)
 _J = Var("order_j", int)
@@ -287,7 +287,182 @@ def _concat_order():
     return concat_ordered
 
 
-def _merge_order():
+def _slice_order():
+    """A slice of an ordered sequence is ordered."""
+
+    @logos.theorem
+    def slice_ordered(xs: Seq, lo: Int, hi: Int):
+        window = _slice(xs, lo, hi)
+        return logos.chain(
+            ordered(length(xs), xs),
+            Lit(0) <= lo,
+            lo <= hi,
+            hi <= length(xs),
+            ordered(length(window), window),
+        )
+
+    @slice_ordered.proof
+    def prove_slice(p, xs, lo, hi):
+        ordered_xs = p.assume(ordered(length(xs), xs))
+        zero_lo = p.assume(Lit(0) <= lo)
+        lo_hi = p.assume(lo <= hi)
+        hi_length = p.assume(hi <= length(xs))
+        window = _slice(xs, lo, hi)
+        bounds = p.and_intro(p.and_intro(zero_lo, lo_hi), hi_length)
+        window_length = p.order("seq_slice_len", xs, lo, hi, using=[bounds])
+        with p.fix("p") as fixed_p:
+            position = fixed_p.variable
+            with p.fix("q") as fixed_q:
+                later = fixed_q.variable
+                inside = p.assume(
+                    (Lit(0) <= position) & (position < later)
+                    & (later < length(window))
+                )
+                position_nonnegative = inside.left().left()
+                ordered_pair = inside.left().right()
+                later_in_window = p.linear(later < hi - lo, using=[inside.right(), window_length])
+                position_in_window = p.linear(
+                    position < hi - lo, using=[ordered_pair, later_in_window],
+                )
+                position_at = p.order(
+                    "seq_slice_at", xs, lo, hi, position,
+                    using=[bounds, p.and_intro(position_nonnegative, position_in_window)],
+                )
+                later_nonnegative = p.linear(Lit(0) <= later, using=[position_nonnegative, ordered_pair])
+                later_at = p.order(
+                    "seq_slice_at", xs, lo, hi, later,
+                    using=[bounds, p.and_intro(later_nonnegative, later_in_window)],
+                )
+                shifted_low = p.linear(Lit(0) <= lo + position, using=[zero_lo, position_nonnegative])
+                shifted_pair = p.linear(
+                    lo + position < lo + later, using=[ordered_pair],
+                )
+                shifted_high = p.linear(lo + later < length(xs), using=[later_in_window, lo_hi, hi_length])
+                ordered_bounds = p.and_intro(
+                    p.and_intro(shifted_low, shifted_pair), shifted_high,
+                )
+                pair = p.apply(ordered_xs, lo + position, lo + later, ordered_bounds)
+                fixed_q.finish(p.linear(p.goal, using=[pair, position_at, later_at]))
+            fixed_p.finish(fixed_q.result)
+        return fixed_p.result
+
+    return slice_ordered
+
+
+def _short_order():
+    """A sequence shorter than two elements is vacuously ordered."""
+
+    @logos.theorem
+    def ordered_short(xs: Seq):
+        return logos.chain(length(xs) < Lit(2), ordered(length(xs), xs))
+
+    @ordered_short.proof
+    def prove_short(p, xs):
+        short = p.assume(length(xs) < Lit(2))
+        with p.fix("p") as fixed_p:
+            position = fixed_p.variable
+            with p.fix("q") as fixed_q:
+                later = fixed_q.variable
+                inside = p.assume(
+                    (Lit(0) <= position) & (position < later)
+                    & (later < length(xs))
+                )
+                position_nonnegative = inside.left().left()
+                ordered_pair = inside.left().right()
+                successor_of_position = p.order(
+                    "lt_succ_le", position, later, using=[ordered_pair],
+                )
+                successor_of_later = p.order(
+                    "lt_succ_le", later, length(xs), using=[inside.right()],
+                )
+                impossible = p.linear(
+                    False, using=[position_nonnegative, successor_of_position,
+                                  successor_of_later, short],
+                )
+                fixed_q.finish(p.ex_falso(impossible))
+            fixed_p.finish(fixed_q.result)
+        return fixed_p.result
+
+    return ordered_short
+
+
+def _concat_order_at(concat_ordered):
+    """The concatenation fact with the length left in its concrete form."""
+
+    @logos.theorem
+    def concat_ordered_at(prefix: Seq, suffix: Seq):
+        joined = _concat(prefix, suffix)
+        return logos.chain(
+            ordered(length(prefix), prefix),
+            ordered(length(suffix), suffix),
+            _cross_bound(prefix, suffix),
+            ordered(length(joined), joined),
+        )
+
+    @concat_ordered_at.proof
+    def prove_concat_at(p, prefix, suffix):
+        prefix_order = p.assume(ordered(length(prefix), prefix))
+        suffix_order = p.assume(ordered(length(suffix), suffix))
+        cross = p.assume(_cross_bound(prefix, suffix))
+        applied = p.apply(concat_ordered, prefix, suffix, prefix_order, suffix_order, cross)
+        joined_length = p.order("seq_concat_len", prefix, suffix)
+        return p.subst(applied, p.symm(joined_length))
+
+    return concat_ordered_at
+
+
+def _append_order_at(append_ordered):
+    """The append fact with the length left in its concrete form."""
+
+    @logos.theorem
+    def append_ordered_at(prefix: Seq, x: Int):
+        joined = _concat(prefix, _singleton(x))
+        return logos.chain(
+            ordered(length(prefix), prefix),
+            _prefix_bound(prefix, x),
+            ordered(length(joined), joined),
+        )
+
+    @append_ordered_at.proof
+    def prove_append_at(p, prefix, x):
+        prefix_order = p.assume(ordered(length(prefix), prefix))
+        below = p.assume(_prefix_bound(prefix, x))
+        applied = p.apply(append_ordered, prefix, x, prefix_order, below)
+        joined = _concat(prefix, _singleton(x))
+        joined_length = p.order("seq_concat_len", prefix, _singleton(x))
+        one_length = p.order("seq_singleton_len", x)
+        concrete = p.subst(joined_length, one_length)
+        return p.subst(applied, p.symm(concrete))
+
+    return append_ordered_at
+
+
+def _build_order():
     append_ordered = _append_order()
     concat_ordered = _concat_order()
-    return append_ordered, concat_ordered
+    return (
+        append_ordered,
+        concat_ordered,
+        _slice_order(),
+        _short_order(),
+        _concat_order_at(concat_ordered),
+        _append_order_at(append_ordered),
+    )
+
+
+_ORDER_CACHE: tuple | None = None
+
+
+def _merge_order():
+    """The checked order lemmas, built once per process."""
+    global _ORDER_CACHE
+    if _ORDER_CACHE is None:
+        _ORDER_CACHE = _build_order()
+    return _ORDER_CACHE
+
+
+def _order_named(name):
+    for theorem in _merge_order():
+        if theorem.name == name:
+            return theorem
+    raise KeyError(name)
