@@ -326,3 +326,27 @@ def test_nominal_nonnegative_trichotomy(tmp_path):
     assert declarations[-1]["type"] == _pi(_MAGNITUDE, lambda a: _pi(_MAGNITUDE, lambda b: claim(a, b)))
     _replay(tmp_path, declarations[:-1], declarations[-1])
 
+
+
+def test_nominal_signed_trichotomy_keeps_the_exact_legacy_type(tmp_path):
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_laws import _nominal_linear_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    declarations = _required_declarations(
+        _registry() + _equality_declarations() + _magnitude_induction_declarations()
+        + _nominal_nonnegative_declarations() + _nominal_path_declarations()
+        + _nominal_linear_declarations() + _nominal_trichotomy_declarations(), ["lt_trichotomy"],
+    )
+
+    def claim(x, y):
+        return _app("logic.Or.0.0", _app("Int.lt", x, y), _app(
+            "logic.Or.0.0", _app("logic.Eq.0", _INT, x, y), _app("Int.lt", y, x),
+        ))
+
+    assert declarations[-1]["id"] == "lt_trichotomy"
+    assert declarations[-1]["type"] == _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b)))
+    _replay(tmp_path, declarations[:-1], declarations[-1])
