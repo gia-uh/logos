@@ -115,7 +115,10 @@ def test_first_or_zero_replays_the_exact_historical_target(native, tmp_path, mon
     judgment = json.loads(checked.judgment_json)
     assert judgment["target"] == "exact_first_or_zero"
     assert judgment["assumptions"] == []
-    _replay_first_or_zero(first_or_zero, archive, artifact=checked.artifact, **native)
+    raw = archive.read_bytes()
+    assert _replay_first_or_zero(first_or_zero, raw, artifact=checked.artifact, **native) == checked
+    with pytest.raises(ValueError, match="archive differs"):
+        _replay_first_or_zero(first_or_zero, raw + b"\n", **native)
 
     candidate = json.loads(checked.artifact)
     target = next(entry for entry in candidate["declarations"] if entry["id"] == candidate["target"])

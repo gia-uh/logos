@@ -111,12 +111,12 @@ def _first_or_zero_declarations():
     return [first, definition, positive, theorem]
 
 
-def _replay_first_or_zero(function, archive, *, checker, cwd, artifact=None):
+def _replay_first_or_zero(function, archive: bytes | Path, *, checker, cwd, artifact=None):
     from .legacy_math import _legacy_translator, require
     from .program_evidence import _program_registry
     from .translate import Proof
 
-    raw = archive.read_bytes()
+    raw = archive if isinstance(archive, bytes) else archive.read_bytes()
     if sha256(raw).hexdigest() != _ARCHIVE:
         raise ValueError("first-or-zero archive differs from frozen row 62")
     source_path = inspect.getsourcefile(function)
