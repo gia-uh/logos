@@ -12,7 +12,13 @@ import freeze
 
 class FreezeControl(unittest.TestCase):
     def test_trusted_base_reads_actual_proposed_commits(self):
-        checker = Path(freeze.__file__).read_bytes()
+        guard = Path(freeze.__file__)
+        checker = guard.read_bytes()
+        kernel_path = "checker/src/foundation/mod.rs"
+        kernel = (guard.parents[2] / kernel_path).read_bytes()
+        strict_check = b"strict && !assumptions.is_empty()"
+        self.assertEqual(kernel.count(strict_check), 1)
+        bypass = kernel.replace(strict_check, b"false && strict && !assumptions.is_empty()")
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             env = {
@@ -47,20 +53,20 @@ class FreezeControl(unittest.TestCase):
 
             git("init", "-q")
             write("checker/foundation/freeze.py", checker)
-            write("checker/src/main.rs", b"base checker")
+            write(kernel_path, kernel)
             base = commit("trusted base")
             write("logos/emit.py", b"frontend")
             allowed = run(commit("frontend migration"))
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             print(allowed.stdout.strip())
 
-            write("checker/src/main.rs", b"unapproved judgment")
+            write(kernel_path, bypass)
             denied = run(commit("mutated native acceptance"))
             self.assertEqual(denied.returncode, 1)
             self.assertIn("missing distinct trusted owner", denied.stderr)
             print(denied.stderr.strip())
 
-            write("checker/src/main.rs", b"unapproved judgment")
+            write(kernel_path, bypass)
             write("checker/foundation/freeze.py", b"raise SystemExit(0)")
             denied = run(commit("mutated native acceptance and disabled guard"))
             self.assertEqual(denied.returncode, 1)

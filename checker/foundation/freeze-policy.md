@@ -52,7 +52,7 @@ a status on the reviewed head, since the workflow runs with the base
 commit as its context. Repository writers with status-writing credentials
 or administrators can bypass or spoof an ordinary status. To enforce the
 gate, restrict direct pushes and bypass, require independent review and use
-a required workflow from a protected policy repository or an exclusive
+an up-to-date base and a required workflow from a protected policy repository or an exclusive
 status app whose credential a proposed workflow cannot use. Protect the
 repository variables and the policy workflow separately. Verify the actual
 rule configuration and bypass actors before claiming owner-only merge
