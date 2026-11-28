@@ -398,3 +398,47 @@ def _sequence_concat_boundary_declarations():
             _lambda(_SEQ, lambda xs: _lambda(_SEQ, lambda ys: slice_prefix_proof(xs, ys))),
         ),
     ]
+
+
+def _sequence_singleton_concat_length_declarations():
+    from .arithmetic_induction import _eq, _refl, _transport
+
+    def length(xs):
+        return _app("Seq.len", xs)
+
+    def singleton(value):
+        return _app("Seq.singleton", value)
+
+    def claim(xs, ys):
+        return _eq(_INT, length(_app("Seq.concat", xs, ys)), _app("Int.add", length(xs), length(ys)))
+
+    def append_singleton(xs, value):
+        tail = singleton(value)
+
+        def motive(prefix):
+            return claim(prefix, tail)
+
+        def step(head, rest, ih):
+            previous = length(_app("Seq.concat", rest, tail))
+            next_length = _app("Int.succ", previous)
+            return _transport(
+                _INT, previous, _app("Int.add", length(rest), _int_literal(1)), ih,
+                lambda n: _eq(_INT, next_length, _app("Int.succ", n)),
+                _refl(_INT, next_length),
+            )
+
+        return _app(
+            "Seq.rec0", _lambda(_SEQ, motive), _refl(_INT, _int_literal(1)),
+            _lambda(_INT, lambda head: _lambda(_SEQ, lambda rest: _lambda(
+                motive(rest), lambda ih: step(head, rest, ih),
+            ))),
+            xs,
+        )
+
+    return [
+        _theorem(
+            "Seq.concatLengthRightSingleton",
+            _pi(_SEQ, lambda xs: _pi(_INT, lambda value: claim(xs, singleton(value)))),
+            _lambda(_SEQ, lambda xs: _lambda(_INT, lambda value: append_singleton(xs, value))),
+        ),
+    ]

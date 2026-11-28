@@ -680,3 +680,14 @@ def test_natural_bounded_divisibility_is_constructively_decidable(tmp_path):
         + _bounded_least_declarations() + _bounded_divisibility_declarations(), ["Nat.dividesWithQuotientBelow"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_sequence_concat_length_at_right_singleton(tmp_path):
+    from logos.foundation_v2.sequence import _sequence_singleton_concat_length_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations()
+        + _sequence_declarations() + _sequence_singleton_concat_length_declarations(),
+        ["Seq.concatLengthRightSingleton"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
