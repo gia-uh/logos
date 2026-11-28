@@ -8,14 +8,13 @@ import sys
 from logos.book import main as book_main
 
 USAGE = """usage: python -m logos book [--json|--path|--pdf|--open|--serve]
-       python -m logos check [--format v1|v2] [--strict] FILE
+       python -m logos check [--format v2] [--strict] FILE
        python -m logos author [--strict] FILE OUTPUT
 """
 
 
 def _proof_command(command, argv):
-    from logos.portable import LogosProofError, _decode_artifact, import_artifact, verify_artifact
-    from logos.foundation_v2.wire import FORMAT
+    from logos.portable import LogosProofError, verify_artifact
 
     parser = argparse.ArgumentParser(prog=f"python -m logos {command}")
     parser.add_argument("--strict", action="store_true")
@@ -23,15 +22,10 @@ def _proof_command(command, argv):
     if command == "author":
         parser.add_argument("output", type=Path, help="destination for checked v2 bytes")
     else:
-        parser.add_argument("--format", choices=("v1", "v2"))
+        parser.add_argument("--format", choices=("v2",))
     args = parser.parse_args(argv)
     try:
         artifact = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
-        format_ = _decode_artifact(artifact).get("format")
-        if command == "author" or (args.format == "v2" and format_ != FORMAT):
-            artifact = import_artifact(artifact)
-        elif args.format == "v1" and format_ != "logos-proof-v1":
-            raise LogosProofError("expected a v1 proof artifact")
         receipt = verify_artifact(artifact, strict=args.strict)
         if command == "author":
             args.output.write_bytes(receipt.artifact)

@@ -1,6 +1,7 @@
 """Translate legacy arithmetic and sequence evidence through the checked prelude."""
 from functools import cache
 import json
+import re
 
 from . import wire as w
 from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm
@@ -21,11 +22,14 @@ def _registry():
     from .arithmetic import _arithmetic_declarations
     from .arithmetic_equality import _equality_declarations
     from .arithmetic_order import _logic_order_declarations, _order_declarations
+    from .arithmetic_order_dual import _zero_order_declarations
+    from .arithmetic_induction import _signed_induction_declarations
     from .sequence import _sequence_declarations, _sequence_equality_declarations
 
     return (
         _arithmetic_declarations() + _order_declarations() + _sequence_declarations()
         + _logic_order_declarations() + _equality_declarations() + _sequence_equality_declarations()
+        + _zero_order_declarations() + _signed_induction_declarations()
     )
 
 
@@ -107,18 +111,82 @@ def _law(translator, node, scope):
         claim = w.instantiate(claim, w.lift(arguments[index], index))
     translator.logic.eliminate(translator.logic.equality(0), 0)
     translator.logic.eliminate(translator.logic.false(), 0)
-    head = require(translator, name)
-    if translator.declarations[name]["kind"] != "theorem":
+    provider_name = name
+    if name == "not_lt_le" and _is_zero(node["args"][1]):
+        provider_name = "not_lt_zero_le"
+        arguments = arguments[:1]
+    head = require(translator, provider_name)
+    if translator.declarations[provider_name]["kind"] != "theorem":
         raise TranslationError(f"no checked native theorem for legacy law {name!r}")
     return Proof(w.app(head, *arguments), claim, level)
 
 
-def legacy_translator(**options):
+def _is_zero(node):
+    return node["tag"] == "int" and int(node["value"]) == 0
+
+
+def _signed_induction(translator, node, scope):
+    if not _is_zero(node["bound"]):
+        raise TranslationError("no checked native signed induction for this lower bound")
+    integer, _ = translator.sort("int", scope)
+    zero = translator.term(node["bound"], scope).term
+    predicate, level = translator.formula(node["predicate"], scope.value(integer, 0))
+    if level != 0:
+        raise TranslationError("checked native signed induction requires a level-zero predicate")
+    base = translator.proof(node["base"], scope)
+    step = translator.proof(node["step"], scope)
+    if step.type["tag"] != "pi" or step.type["domain"] != integer:
+        raise TranslationError("signed induction step must universally quantify an integer")
+    translator.logic.eliminate(translator.logic.equality(0), 0)
+    translator.logic.eliminate(translator.logic.false(), 0)
+    induction = require(translator, "Int.inductFromZero")
+    to_le = require(translator, "not_lt_zero_le")
+    to_not_lt = require(translator, "zero_le_not_lt")
+    le = w.app(require(translator, "Int.le"), zero, w.var(0))
+    lt = w.app(require(translator, "Int.lt"), w.var(0), zero)
+    not_lt = translator._arrow(lt, 0)
+    step_at_i = w.app(w.lift(step.term, 2), w.var(1), w.app(to_not_lt, w.var(1), w.var(0)))
+    adapted_step = w.lam(integer, w.lam(le, step_at_i))
+    checked = w.app(induction, w.lam(integer, predicate), base.term, adapted_step)
+    conclusion = w.app(w.lift(checked, 2), w.var(1), w.app(to_le, w.var(1), w.var(0)))
+    return Proof(w.lam(integer, w.lam(not_lt, conclusion)),
+                 w.pi(integer, translator._arrow(not_lt, 0, predicate, 0)), 0)
+
+
+def _linear(translator, node, scope):
+    goal = node["conclusion"]
+    coefficients = node["terms"]
+    if len(coefficients) != 1:
+        raise TranslationError("no checked native linear combination for these coefficients")
+    coefficient = coefficients[0]["coefficient"]
+    if not re.fullmatch(r"[+-]?[0-9]+(?:/[+-]?[0-9]+)?", coefficient):
+        raise TranslationError("invalid legacy linear coefficient")
+    numerator, _, denominator = coefficient.partition("/")
+    if int(numerator) == 0 or int(numerator) != int(denominator or "1"):
+        raise TranslationError("no checked native linear combination for this coefficient")
+    if goal["tag"] == "le" and _is_zero(goal["left"]) and goal["right"]["tag"] == "add":
+        successor = goal["right"]
+        one = successor["right"]
+        if one["tag"] == "int" and int(one["value"]) == 1:
+            arg = successor["left"]
+            premise = translator.proof({"tag": "hyp_ref", "binder": coefficients[0]["binder"]}, scope)
+            expected, _ = translator.formula({"tag": "le", "left": goal["left"], "right": arg}, scope)
+            if premise.type != expected:
+                raise TranslationError("linear successor requires the referenced nonnegative premise")
+            claim, level = translator.formula(goal, scope)
+            lemma = require(translator, "zero_le_add_one")
+            return Proof(w.app(lemma, translator.term(arg, scope).term, premise.term), claim, level)
+    raise TranslationError("no checked native linear combination for this judgment")
+
+
+def _legacy_translator(*, term_handlers=None, proof_handlers=None, **options):
     """Build a translator with the checked arithmetic and sequence handlers."""
     return LegacyTranslator(
         sort_handlers={"int": _sort, "seq": _sort},
-        term_handlers={"int": _literal, "value": _sequence, **dict.fromkeys(_OPERATIONS, _operation)},
-        proof_handlers={"core_law": _law},
+        term_handlers={"int": _literal, "value": _sequence, **dict.fromkeys(_OPERATIONS, _operation),
+                       **(term_handlers or {})},
+        proof_handlers={"core_law": _law, "induction": _signed_induction, "linear": _linear,
+                        **(proof_handlers or {})},
         abstract_globals=("Int.lt",),
         **options,
     )

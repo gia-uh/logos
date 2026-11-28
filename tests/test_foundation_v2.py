@@ -31,7 +31,7 @@ def bundle(target, proof, **fields):
 def test_authoring_selection_checks_and_exports_v2(tmp_path):
     proposition = logos.var("P", bool)
     proof = logos.prove(proposition >> proposition, [intro("hyp"), assumption()])
-    assert logos.check(proof, format=wire.FORMAT, strict=True) is proof
+    assert logos.check(proof, strict=True) is proof
     receipt = logos.export_proof(proof, tmp_path / "proof.logos")
     assert json.loads(receipt.artifact)["format"] == wire.FORMAT
     assert "## Reachable postulates\n\nNone." in proof.inspect()
@@ -162,3 +162,59 @@ def test_open_integer_order_cases_fit_native_budget():
     proof["body"]["proof"]["args"].reverse()
     with pytest.raises(LogosProofError, match="type mismatch"):
         verify_artifact(import_artifact(bundle(goal, proof, declarations=declarations)), strict=True)
+
+
+def test_signed_induction_preserves_the_legacy_step_premise():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    zero = node("int", value="0")
+    i = node("bound", index=0)
+    invariant = node("eq", left=zero, right=zero)
+    lower = node("not", operand=node("lt", left=i, right=zero))
+    goal = node("forall", name="i", sort="int", body=node("implies", left=lower, right=invariant))
+    reflexivity = node("refl", term=zero)
+    step = node("forall_intro", name="i", sort="int", body=node(
+        "implies_intro", binder="lower", premise=lower, body=node(
+            "implies_intro", binder="ih", premise=invariant, body=reflexivity,
+        ),
+    ))
+    proof = node("induction", name="i", bound=zero, predicate=invariant, base=reflexivity, step=step)
+    verify_artifact(bundle(goal, proof), strict=True)
+    step["body"]["premise"] = invariant
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+def test_linear_successor_uses_the_referenced_premise_and_coefficient():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    zero, one = (node("int", value=str(value)) for value in range(2))
+    i = node("bound", index=0)
+    premise = node("le", left=zero, right=i)
+    conclusion = node("le", left=zero, right=node("add", left=i, right=one))
+    goal = node("forall", name="i", sort="int", body=node("implies", left=premise, right=conclusion))
+    linear = node("linear", conclusion=conclusion, terms=[{"binder": "ih", "coefficient": "1"}])
+    proof = node("forall_intro", name="i", sort="int", body=node(
+        "implies_intro", binder="ih", premise=premise, body=linear,
+    ))
+    verify_artifact(bundle(goal, proof), strict=True)
+    linear["terms"][0]["coefficient"] = "2"
+    with pytest.raises(LogosProofError, match="linear combination"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+def test_public_cli_imports_and_exports_v2(tmp_path):
+    import subprocess
+    import sys
+
+    fixtures = Path(__file__).resolve().parents[1] / "checker/tests/fixtures/portable"
+    source = fixtures / "dependencies.logos"
+    artifact = verify_artifact(source.read_bytes()).artifact
+    assert json.loads(artifact)["format"] == wire.FORMAT
+    assert "declared v1 custom axiom: A" in logos.portable.inspect_artifact(source.read_bytes())
+
+    cli = [sys.executable, "-m", "logos"]
+    destination = tmp_path / "proof.logos"
+    subprocess.run([*cli, "author", str(source), str(destination)], check=True, capture_output=True)
+    assert destination.read_bytes() == artifact
+    for path in (source, destination):
+        result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True)
+        assert result.returncode == 3

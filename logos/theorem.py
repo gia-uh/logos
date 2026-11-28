@@ -5,8 +5,9 @@ from logos.expr import Expr, Var, ForallNode
 from logos.helpers import normalize_order
 from logos.goal import Goal
 from logos.runner import run, TacticFailed
+from logos.foundation_v2.wire import FORMAT as FOUNDATION_FORMAT
 from logos.portable import (
-    FORMAT, LogosProofError, ProofReceipt, artifact_bytes, inspect_artifact,
+    LogosProofError, ProofReceipt, artifact_bytes, inspect_artifact,
     statement_declarations, verify_artifact,
 )
 
@@ -50,7 +51,7 @@ class _Proof:
         self._evidence = None
         self._evidence_key = None
         self._checked_spec = None
-        self._checked_format = FORMAT
+        self._checked_format = FOUNDATION_FORMAT
         self._translator_factory = None
         self._claim = None
         self._strategy = None
@@ -170,9 +171,8 @@ class _Proof:
     def inspect(self) -> str:
         """Return Markdown for the current receipt after native replay.
 
-        For v1, the checker renders the derivation and labels authored
-        commentary. For v2, Python renders the native judgment, including
-        the checked type and reachable assumptions.
+        Python renders the native judgment, including the checked type and
+        reachable assumptions.
         """
         had_receipt = self._receipt is not None
         receipt = self.receipt
@@ -300,17 +300,19 @@ class _GroundProof(_Proof):
         self._proof_spec = proof
 
 
-def check(thm, *, format=FORMAT, strict=False, translator_factory=None):
+def check(thm, *, format=FOUNDATION_FORMAT, strict=False, translator_factory=None):
     """Run the tactics and certify their actual evidence with the Rust checker."""
     declaration = getattr(thm, "__logos_function__", None)
     if declaration is not None:
-        if format != FORMAT or strict or translator_factory is not None:
+        if format != FOUNDATION_FORMAT or strict or translator_factory is not None:
             raise LogosProofError("select program proof checking through its domain provider")
         return declaration.check()
     if not isinstance(thm, _Proof):
         raise TypeError(
             f"logos.check: expected Theorem or _GroundProof, got {type(thm).__name__!r}"
         )
+    if format != FOUNDATION_FORMAT:
+        raise LogosProofError(f"unsupported verification format {format!r}")
     from logos import evidence_cache
 
     thm._receipt = None
