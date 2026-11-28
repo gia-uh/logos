@@ -2,13 +2,14 @@
 
 import logos
 from logos import Int, Seq, chain, exists, forall, length, lit, nth
-from logos.domains.graph_theory import _edge, _linear_eq, _rewrite, _vertex
+from logos.domains.graph_theory import _edge, _linear_eq, _path_edges, _path_vertices, _rewrite, _vertex
 from logos.domains._numbering_update import (
     _numbering_update_reads_other_value, _replace_entry,
 )
 from logos.sequence import _concat, _singleton
 from logos.domains._simple_paths import (
-    _acyclic, _avoids, _new_vertex_cannot_join_both_ends, _selected, _simple_path,
+    _acyclic, _avoids, _distinct_vertices, _new_vertex_cannot_join_both_ends,
+    _selected, _simple_path,
 )
 
 
@@ -156,3 +157,175 @@ def _prove_prepend_reads_old_positions(p, path, v, i):
     lower = p.assume(lit(0) <= i)
     upper = p.assume(i < length(path))
     return _prepend_shifted(p, path, v, i, lower, upper)
+
+
+def _prepend_positive(p, path, v, i, positive, upper):
+    old_index = i - 1
+    one_le = p.order("lt_succ_le", 0, i, using=[positive])
+    lower = p.linear(lit(0) <= old_index, using=[one_le])
+    old_upper = p.linear(old_index < length(path), using=[upper, _prepend_length(p, path, v)])
+    read = _prepend_shifted(p, path, v, old_index, lower, old_upper)
+    shift = _linear_eq(p, old_index + 1, i)
+    return lower, old_upper, _rewrite(
+        p, shift, read, lambda k: nth(_prepend(path, v), k) == nth(path, old_index))
+
+
+def _zero_index(p, i, lower, not_positive):
+    upper = p.order("not_lt_le", 0, i, using=[not_positive])
+    return p.order("le_antisymm", i, 0, using=[upper, lower])
+
+
+@logos.theorem
+def _prepend_path_vertices(order: Int, path: Seq, v: Int):
+    return chain(_path_vertices(order, path), _vertex(order, v),
+                 _path_vertices(order, _prepend(path, v)))
+
+
+@_prepend_path_vertices.proof
+def _prove_prepend_vertices(p, order, path, v):
+    vertices = p.assume(_path_vertices(order, path))
+    new = p.assume(_vertex(order, v))
+    grown = _prepend(path, v)
+    with p.fix("i") as fixed:
+        i = fixed.variable
+        lower = p.assume(lit(0) <= i)
+        upper = p.assume(i < length(grown))
+        with p.cases(p.order("lt_decidable", 0, i)) as cases:
+            with cases.left() as positive:
+                prev_lower, prev_upper, read = _prepend_positive(p, path, v, i, positive, upper)
+                old = p.apply(vertices, i - 1, prev_lower, prev_upper)
+                cases.finish(_rewrite(p, p.symm(read), old, lambda x: _vertex(order, x)))
+            with cases.right() as not_positive:
+                zero = _zero_index(p, i, lower, not_positive)
+                read = _rewrite(p, p.symm(zero), _prepend_first(p, path, v),
+                                lambda j: nth(grown, j) == v)
+                cases.finish(_rewrite(p, p.symm(read), new, lambda x: _vertex(order, x)))
+        fixed.finish(cases.result)
+    return fixed.result
+
+
+@logos.theorem
+def _prepend_path_edges(order: Int, adjacency: Seq, path: Seq, v: Int):
+    return chain(_path_edges(order, adjacency, path), _edge(order, adjacency, v, nth(path, 0)),
+                 _path_edges(order, adjacency, _prepend(path, v)))
+
+
+@_prepend_path_edges.proof
+def _prove_prepend_edges(p, order, adjacency, path, v):
+    old_edges = p.assume(_path_edges(order, adjacency, path))
+    added = p.assume(_edge(order, adjacency, v, nth(path, 0)))
+    grown = _prepend(path, v)
+    with p.fix("i") as fixed:
+        i = fixed.variable
+        lower = p.assume(lit(0) <= i)
+        upper = p.assume(i + 1 < length(grown))
+        second_positive = p.linear(lit(0) < i + 1, using=[lower])
+        _, second_upper, second = _prepend_positive(p, path, v, i + 1, second_positive, upper)
+        second_index = _linear_eq(p, i + 1 - 1, i)
+        second = _rewrite(p, second_index, second,
+                          lambda j: nth(grown, i + 1) == nth(path, j))
+        with p.cases(p.order("lt_decidable", 0, i)) as cases:
+            with cases.left() as positive:
+                first_upper = p.linear(i < length(grown), using=[upper])
+                prev_lower, _, first = _prepend_positive(p, path, v, i, positive, first_upper)
+                next_index = _linear_eq(p, i + 1 - 1, (i - 1) + 1)
+                next_upper = _rewrite(p, next_index, second_upper, lambda j: j < length(path))
+                old_edge = p.apply(old_edges, i - 1, prev_lower, next_upper)
+                old_edge = _rewrite(p, _linear_eq(p, (i - 1) + 1, i), old_edge,
+                                    lambda j: _edge(order, adjacency, nth(path, i - 1), nth(path, j)))
+                edge = _rewrite(p, p.symm(first), old_edge,
+                                lambda x: _edge(order, adjacency, x, nth(path, i)))
+                cases.finish(_rewrite(p, p.symm(second), edge,
+                                      lambda y: _edge(order, adjacency, nth(grown, i), y)))
+            with cases.right() as not_positive:
+                zero = _zero_index(p, i, lower, not_positive)
+                first = _rewrite(p, p.symm(zero), _prepend_first(p, path, v),
+                                 lambda j: nth(grown, j) == v)
+                old_edge = _rewrite(p, p.symm(zero), added,
+                                    lambda j: _edge(order, adjacency, v, nth(path, j)))
+                edge = _rewrite(p, p.symm(first), old_edge,
+                                lambda x: _edge(order, adjacency, x, nth(path, i)))
+                cases.finish(_rewrite(p, p.symm(second), edge,
+                                      lambda y: _edge(order, adjacency, nth(grown, i), y)))
+        fixed.finish(cases.result)
+    return fixed.result
+
+
+@logos.theorem
+def _prepend_path_distinct(path: Seq, v: Int):
+    grown = _prepend(path, v)
+    return chain(_distinct_vertices(path, length(path)), _avoids(path, v),
+                 _distinct_vertices(grown, length(grown)))
+
+
+@_prepend_path_distinct.proof
+def _prove_prepend_distinct(p, path, v):
+    distinct = p.assume(_distinct_vertices(path, length(path)))
+    fresh = p.assume(_avoids(path, v))
+    grown = _prepend(path, v)
+    with p.fix("i") as first:
+        i = first.variable
+        with p.fix("j") as second:
+            j = second.variable
+            lower = p.assume(lit(0) <= i)
+            before = p.assume(i < j)
+            upper = p.assume(j < length(grown))
+            j_positive = p.linear(lit(0) < j, using=[lower, before])
+            old_j_lower, old_j_upper, read_j = _prepend_positive(p, path, v, j, j_positive, upper)
+            with p.cases(p.order("lt_decidable", 0, i)) as cases:
+                with cases.left() as positive:
+                    i_upper = p.linear(i < length(grown), using=[before, upper])
+                    old_i_lower, _, read_i = _prepend_positive(p, path, v, i, positive, i_upper)
+                    old_before = p.linear(i - 1 < j - 1, using=[before])
+                    diff = p.apply(distinct, i - 1, j - 1, old_i_lower, old_before, old_j_upper)
+                    diff = _rewrite(p, p.symm(read_i), diff, lambda x: ~(x == nth(path, j - 1)))
+                    cases.finish(_rewrite(p, p.symm(read_j), diff, lambda y: ~(nth(grown, i) == y)))
+                with cases.right() as not_positive:
+                    zero = _zero_index(p, i, lower, not_positive)
+                    read_i = _rewrite(p, p.symm(zero), _prepend_first(p, path, v),
+                                      lambda k: nth(grown, k) == v)
+                    old_diff = p.apply(fresh, j - 1, old_j_lower, old_j_upper)
+                    with p.negate() as different:
+                        same = _rewrite(p, read_i, different.assumption,
+                                        lambda x: x == nth(grown, j))
+                        same = _rewrite(p, read_j, same, lambda y: v == y)
+                        different.finish(p.not_elim(old_diff, p.symm(same)))
+                    cases.finish(different.result)
+            second.finish(cases.result)
+        first.finish(second.result)
+    return first.result
+
+
+@logos.theorem
+def _prepend_simple_path(order: Int, adjacency: Seq, path: Seq, u: Int, v: Int, w: Int):
+    return chain(_simple_path(order, adjacency, path, u, v), _vertex(order, w),
+                 _avoids(path, w), _edge(order, adjacency, w, u),
+                 _simple_path(order, adjacency, _prepend(path, w), w, v))
+
+
+@_prepend_simple_path.proof
+def _prove_prepend_simple_path(p, order, adjacency, path, u, v, w):
+    old = p.assume(_simple_path(order, adjacency, path, u, v))
+    vertex = p.assume(_vertex(order, w))
+    fresh = p.assume(_avoids(path, w))
+    edge = p.assume(_edge(order, adjacency, w, u))
+    grown = _prepend(path, w)
+    positive = old.left().left()
+    endpoints = old.left().right()
+    grown_size = _prepend_length(p, path, w)
+    nonempty = p.linear(lit(0) < length(grown), using=[positive, grown_size])
+    first = _prepend_first(p, path, w)
+    last_index = length(grown) - 1
+    last_positive = p.linear(lit(0) < last_index, using=[positive, grown_size])
+    last_within = p.linear(last_index < length(grown))
+    _, _, reads_last = _prepend_positive(p, path, w, last_index, last_positive, last_within)
+    old_index = _linear_eq(p, last_index - 1, length(path) - 1, grown_size)
+    reads_last = _rewrite(p, old_index, reads_last,
+                          lambda j: nth(grown, last_index) == nth(path, j))
+    last = p.trans(reads_last, endpoints.right())
+    vertices = p.apply(_prepend_path_vertices, order, path, w, old.right().left(), vertex)
+    edge = _rewrite(p, p.symm(endpoints.left()), edge, lambda x: _edge(order, adjacency, w, x))
+    edges = p.apply(_prepend_path_edges, order, adjacency, path, w, old.right().right().left(), edge)
+    distinct = p.apply(_prepend_path_distinct, path, w, old.right().right().right(), fresh)
+    return p.and_intro(p.and_intro(nonempty, p.and_intro(first, last)),
+                       p.and_intro(vertices, p.and_intro(edges, distinct)))
