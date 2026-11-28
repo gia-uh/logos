@@ -499,3 +499,34 @@ def test_nominal_frozen_literal_start_order(tmp_path, bound):
         + _nominal_literal_lower_bound_declarations(), [law],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("root", ["Int.boundedLeast", "Int.leastFromOneWhenBounded"])
+def test_nominal_signed_bounded_least_uses_an_explicit_decision(tmp_path, root):
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_induction import (
+        _nominal_literal_lower_bound_declarations, _nominal_signed_lower_bound_declarations,
+    )
+    from logos.foundation_v2.arithmetic_order_nominal_laws import (
+        _nominal_canonical_order_declarations, _nominal_linear_declarations,
+    )
+    from logos.foundation_v2.arithmetic_order_nominal_least import _nominal_bounded_least_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_step import _nominal_step_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    logic = _registry()
+    for block in logic:
+        if block["id"] == "logic.And.0.0":
+            block["eliminators"] = [{"id": "logic.And.0.0.elim.0", "sort": 0}]
+    declarations = _required_declarations(
+        logic + _equality_declarations() + _magnitude_induction_declarations()
+        + _nominal_nonnegative_declarations() + _nominal_path_declarations()
+        + _nominal_linear_declarations() + _nominal_trichotomy_declarations()
+        + _nominal_canonical_order_declarations() + _nominal_signed_lower_bound_declarations()
+        + _nominal_step_declarations() + _nominal_literal_lower_bound_declarations()
+        + _nominal_bounded_least_declarations(), [root],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
