@@ -517,3 +517,12 @@ matrix has one zero entry and its only simple endpoint path has one vertex.
 python book/examples/ordinary_tree_example.py ordinary-tree-singleton.logos
 logos check --strict ordinary-tree-singleton.logos
 ```
+
+The two-vertex example has one undirected edge. It applies the same ordinary
+tree theorem and specializes the guarantee at the two endpoints, so the
+verified conclusion explicitly says the endpoints have different colors.
+
+```bash
+python book/examples/ordinary_tree_edge.py ordinary-tree-edge.logos
+logos check --strict ordinary-tree-edge.logos
+```

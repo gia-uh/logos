@@ -113,10 +113,13 @@ def test_standard_tree_theorem_and_concrete_instance(monkeypatch, tmp_path):
         verify_artifact(json.dumps(proof).encode(), strict=True)
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "book" / "examples"))
+    from ordinary_tree_edge import ordinary_edge_tree_colors
     from ordinary_tree_example import singleton_tree_coloring
 
-    check(singleton_tree_coloring)
-    instance = export_proof(singleton_tree_coloring, tmp_path / "ordinary-singleton.logos")
-    verify_artifact(instance.artifact, strict=True)
-    assert any(node.get("tag") == "theorem_ref" and node["id"] == "tree_two_coloring"
-               for node in _nodes(json.loads(instance.artifact)["proof"]))
+    for theorem in (singleton_tree_coloring, ordinary_edge_tree_colors):
+        check(theorem)
+        instance = export_proof(theorem, tmp_path / f"{theorem.name}.logos")
+        verify_artifact(instance.artifact, strict=True)
+        bundle = json.loads(instance.artifact)
+        assert any(node.get("tag") == "theorem_ref" and node["id"] == "tree_two_coloring"
+                   for node in _nodes(bundle["proof"]))
