@@ -1,0 +1,154 @@
+"""Checks for the native floor-division sign lemma.
+
+The exact legacy theorem is derivable, but its concrete ``Int.div`` type is
+not checkable inside the frozen work budget.  These tests therefore pin the
+part that is checked: the sign lemma for an abstract unsigned division, the
+Python floor-division semantics it is about, and the ``-1 // 2`` control that
+falsifies the weakened guard.  The legacy instantiation is exercised by the
+receipt script, not registered here.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+
+import pytest
+
+from logos.foundation_v2.arithmetic import (
+    _INT, _app, _arithmetic_declarations, _global, _inductive, _lambda, _pi,
+    _required_declarations, _theorem,
+)
+from logos.foundation_v2.arithmetic_compact import _int_literal
+from logos.foundation_v2.arithmetic_division import (
+    _div_nonneg_for, _division_declarations, _le_zero, _lt_zero,
+)
+from logos.foundation_v2.arithmetic_order import _order_declarations
+
+
+def _checker():
+    return os.environ.get("LOGOS_FOUNDATION_CHECKER") or shutil.which("logos")
+
+
+def _replay(tmp_path, declarations, target, *, strict=True):
+    checker = _checker()
+    if not checker:
+        pytest.skip("An installed Logos v2 checker is required")
+    artifact = {
+        "format": "logos-proof-v2",
+        "foundation": "logos-foundation-v1",
+        "declarations": declarations + [target],
+        "target": target["id"],
+    }
+    result = subprocess.run(
+        [checker, "check", "--json", *(["--strict"] if strict else []), "-"],
+        input=json.dumps(artifact, separators=(",", ":")),
+        cwd=tmp_path, text=True, capture_output=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt["protocol_version"] == 2
+    assert receipt["status"] == "verified"
+    assert receipt["target"] == target["id"]
+    assert receipt["type"] == target["type"]
+    assert receipt["assumptions"] == []
+    return receipt
+
+
+def _prelude(*roots):
+    return _required_declarations(
+        _arithmetic_declarations() + _order_declarations() + _division_declarations(),
+        roots,
+    )
+
+
+def test_the_sign_lemma_is_checked_for_an_abstract_unsigned_division(tmp_path):
+    declarations = _prelude("div_nonneg_for")
+    target = declarations[-1]
+    assert target["id"] == "div_nonneg_for"
+    assert target == _div_nonneg_for()
+    _replay(tmp_path, declarations[:-1], target)
+
+
+def _literal_equality():
+    variable = {"tag": "var", "index": 0}
+    return _inductive(
+        "Test.intEq", [("Test.refl", (_INT,), (variable, variable))],
+        indices=(_INT, _INT),
+    )
+
+
+def _literal_quotient_declarations():
+    equality = _literal_equality()
+    return _required_declarations(
+        [*_arithmetic_declarations(), equality], ["Int.div", "Test.intEq"],
+    )
+
+
+@pytest.mark.parametrize("a, b", [
+    (0, 3), (0, -3), (1, 2), (-1, 2), (1, -2), (-1, -2),
+    (7, 3), (-7, 3), (7, -3), (-7, -3),
+    (6, 3), (-6, 3), (6, -3), (-6, -3),
+    (169, 7), (-101, 19),
+])
+def test_signed_quotient_matches_python_floor_division(tmp_path, a, b):
+    result = _int_literal(a // b)
+    _replay(
+        tmp_path, _literal_quotient_declarations(),
+        _theorem(
+            "Test.result",
+            _app("Test.intEq", _app("Int.div", _int_literal(a), _int_literal(b)), result),
+            _app("Test.refl", result),
+        ),
+    )
+
+
+@pytest.mark.parametrize("a", [0, 1, -1, 7, -7])
+def test_zero_divisor_is_the_compact_zero(tmp_path, a):
+    zero = _int_literal(0)
+    _replay(
+        tmp_path, _literal_quotient_declarations(),
+        _theorem(
+            "Test.result",
+            _app("Test.intEq", _app("Int.div", _int_literal(a), zero), zero),
+            _app("Test.refl", zero),
+        ),
+    )
+
+
+def _order_prelude():
+    return _required_declarations(
+        _arithmetic_declarations() + _order_declarations(),
+        ["Int.lt", "Int.le", "Int.div", "Order.empty"],
+    )
+
+
+def test_the_zero_guard_is_empty(tmp_path):
+    empty = _global("Order.empty")
+    target = _theorem(
+        "Test.zeroGuardEmpty",
+        _pi(_lt_zero(_int_literal(0)), lambda _: empty),
+        _lambda(_lt_zero(_int_literal(0)), lambda proof: proof),
+    )
+    _replay(tmp_path, _order_prelude(), target)
+
+
+def test_the_weakened_guard_is_refuted_by_minus_one_half(tmp_path):
+    empty = _global("Order.empty")
+    half = _app("Int.div", _int_literal(-1), _int_literal(2))
+    target = _theorem(
+        "Test.weakenedGuardCounterexample",
+        _pi(_lt_zero(_int_literal(2)), lambda _: _pi(
+            _le_zero(half), lambda proof: empty,
+        )),
+        _lambda(_lt_zero(_int_literal(2)), lambda _: _lambda(
+            _le_zero(half), lambda proof: proof,
+        )),
+    )
+    _replay(tmp_path, _order_prelude(), target)
+
+
+def test_the_exact_legacy_instantiation_is_not_registered():
+    from logos.foundation_v2.legacy_math import _registry
+
+    assert "div_nonneg" not in {declaration["id"] for declaration in _registry()}
