@@ -32,7 +32,7 @@ def _declarations():
 
 
 @pytest.mark.parametrize("law", [
-    "Seq.concatMagnitudeLength", "Seq.concatNthAdvance", "Seq.takeDrop", "Seq.dropNthAdvance",
+    "Seq.advanceFold", "Seq.concatMagnitudeLength", "Seq.concatNthAdvance", "Seq.takeDrop", "Seq.dropNthAdvance",
     "Seq.concatLeftAtZero", "Seq.concatLengthLeftSingleton",
 ])
 def test_structural_sequence_law(tmp_path, law):

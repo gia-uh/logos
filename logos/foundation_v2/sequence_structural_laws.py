@@ -1,7 +1,7 @@
 """Structural equations for the canonical compact-integer sequences."""
 
-from .arithmetic import _app, _global, _lambda, _pi, _theorem
-from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE, _curried_definition, _int_literal, _positive
+from .arithmetic import _app, _arrow, _global, _lambda, _pi, _theorem
+from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE, _curried_definition, _int_literal, _magnitude_literal, _positive
 from .arithmetic_induction import _eq, _refl, _transport
 from .arithmetic_order import _absurd, _int_le, _int_lt
 from .sequence import _SEQ, _seq_rec
@@ -25,6 +25,58 @@ def _sequence_induction(xs, motive, base, step):
             motive(tail), lambda ih: step(head, tail, ih),
         ))),
         xs,
+    )
+
+
+def _advance_fold():
+    zero = _magnitude_literal(0)
+    function = _arrow(_MAGNITUDE, _MAGNITUDE)
+
+    def size(xs):
+        return _app("Seq.magnitudeLen", xs)
+
+    def advance(xs, count):
+        return _app("Seq.advance", xs, count)
+
+    def succ(count):
+        return _app("Magnitude.succ", count)
+
+    def seed(count, f):
+        return _eq(_MAGNITUDE, count, _app(f, zero))
+
+    def grows(f):
+        return _pi(_MAGNITUDE, lambda n: _eq(_MAGNITUDE, succ(_app(f, n)), _app(f, succ(n))))
+
+    def claim(xs, count, f):
+        return _eq(_MAGNITUDE, advance(xs, count), _app(f, size(xs)))
+
+    def bind(binder, body):
+        return binder(_SEQ, lambda xs: binder(_MAGNITUDE, lambda count: binder(
+            function, lambda f: binder(seed(count, f), lambda base: binder(
+                grows(f), lambda step: body(xs, count, f, base, step),
+            )),
+        )))
+
+    def proof(xs, count, f, base, grows_by_successor):
+        def step(head, tail, ih):
+            previous = advance(tail, count)
+            tail_value = _app(f, size(tail))
+            next_value = succ(previous)
+            lifted = _transport(
+                _MAGNITUDE, previous, tail_value, ih,
+                lambda n: _eq(_MAGNITUDE, next_value, succ(n)), _refl(_MAGNITUDE, next_value),
+            )
+            return _transport(
+                _MAGNITUDE, succ(tail_value), _app(f, size(_app("Seq.cons", head, tail))),
+                _app(grows_by_successor, size(tail)),
+                lambda n: _eq(_MAGNITUDE, next_value, n), lifted,
+            )
+
+        return _sequence_induction(xs, lambda prefix: claim(prefix, count, f), base, step)
+
+    return _theorem(
+        "Seq.advanceFold", bind(_pi, lambda xs, count, f, _base, _step: claim(xs, count, f)),
+        bind(_lambda, proof),
     )
 
 
@@ -206,6 +258,7 @@ def _sequence_structural_law_declarations():
     """Append after canonical compact addition and sequence step declarations."""
     return [
         _curried_definition("Seq.advance", (_SEQ, _MAGNITUDE), _MAGNITUDE, _advance),
+        _advance_fold(),
         _concat_magnitude_length(),
         _concat_nth_advance(),
         _take_drop(),
