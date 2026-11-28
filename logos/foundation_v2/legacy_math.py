@@ -232,8 +232,14 @@ def _signed_induction(translator, node, scope):
     if at_zero:
         to_le = require(translator, "not_lt_zero_le")
         to_not_lt = require(translator, "zero_le_not_lt")
+        lower_argument = False
     else:
-        to_le = require(translator, "not_lt_le")
+        literal = _decimal(node["bound"]["value"]) if node["bound"]["tag"] == "int" else None
+        specialized = {1: "Int.le1OfNoLt", 2: "Int.le2OfNoLt"}.get(literal)
+        lower_argument = specialized is None or not any(
+            d["id"] == specialized for d in translator.math_registry()
+        )
+        to_le = require(translator, "not_lt_le" if lower_argument else specialized)
         to_not_lt = require(translator, "le_not_lt")
     base = translator.proof(node["base"], scope)
     step = translator.proof(node["step"], scope)
@@ -245,7 +251,7 @@ def _signed_induction(translator, node, scope):
     not_lt = translator._arrow(lt, 0)
     lower, i, proof = w.lift(bound, 2), w.var(1), w.var(0)
     step_evidence = w.app(to_not_lt, i, proof) if at_zero else w.app(to_not_lt, lower, i, proof)
-    conclusion_evidence = w.app(to_le, i, proof) if at_zero else w.app(to_le, i, lower, proof)
+    conclusion_evidence = w.app(to_le, i, lower, proof) if lower_argument else w.app(to_le, i, proof)
     step_at_i = w.app(w.lift(step.term, 2), i, step_evidence)
     adapted_step = w.lam(integer, w.lam(le, step_at_i))
     checked = w.app(induction, *parameters, w.lam(integer, predicate), base.term, adapted_step)
