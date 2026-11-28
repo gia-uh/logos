@@ -213,7 +213,7 @@ def test_sorted_elimination_for_arbitrary_integer_sequences(tmp_path):
 
 def _logic_fixture():
     """The common Prelude's wire contract, without importing a sibling branch."""
-    from logos.foundation_v2.arithmetic import _universe
+    from logos.foundation_v2.arithmetic import _app, _pi, _universe
 
     def var(index):
         return {"tag": "var", "index": index}
@@ -230,6 +230,15 @@ def _logic_fixture():
         family(
             "logic.Or.0.0", [_universe()] * 2, [],
             [("logic.Or.0.0.left", (var(1),), ()), ("logic.Or.0.0.right", (var(0),), ())],
+        ),
+        family(
+            "logic.And.0.0", [_universe()] * 2, [],
+            [("logic.And.0.0.intro", (var(1), var(1)), ())],
+            eliminate=False,
+        ),
+        family(
+            "logic.Exists.0.0", [_universe(), _pi(var(0), lambda _: _universe())], [],
+            [("logic.Exists.0.0.intro", (var(1), _app(var(1), var(0))), ())],
             eliminate=False,
         ),
         family(
@@ -268,4 +277,34 @@ def test_universal_order_and_equality_laws(tmp_path, law):
     if law == "lt_irrefl":
         expected_type = _pi(_INT, lambda a: _pi(_app("Int.lt", a, a), lambda _: _global("logic.False")))
     assert target["type"] == expected_type
+    _replay(tmp_path, declarations[:-1], target)
+
+
+def test_bounded_least_for_any_decidable_predicate_with_a_witness(tmp_path):
+    from logos.foundation_v2.arithmetic import _NAT, _arithmetic_declarations, _global, _lambda, _pi, _universe
+    from logos.foundation_v2.arithmetic_least import _bounded_least_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _bounded_least_declarations(),
+        ["Nat.boundedLeast"],
+    )
+    target = declarations[-1]
+
+    def neg(prop):
+        return _pi(prop, lambda _: _global("logic.False"))
+
+    def claim(p):
+        decision = _pi(_NAT, lambda n: _app("logic.Or.0.0", _app(p, n), neg(_app(p, n))))
+        witness = _lambda(_NAT, lambda n: _app(
+            "logic.And.0.0", _app(p, n), _pi(
+                _NAT, lambda m: _pi(_app("Nat.lt", m, n), lambda _: neg(_app(p, m))),
+            ),
+        ))
+        return _pi(decision, lambda _: _pi(
+            _NAT, lambda upper: _pi(_app(p, upper), lambda _: _app("logic.Exists.0.0", _NAT, witness)),
+        ))
+
+    assert target["id"] == "Nat.boundedLeast"
+    assert target["type"] == _pi(_pi(_NAT, lambda _: _universe()), claim)
     _replay(tmp_path, declarations[:-1], target)

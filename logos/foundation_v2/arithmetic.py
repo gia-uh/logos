@@ -112,9 +112,10 @@ def _nat_rec(result, zero, step, n):
     return _app("Nat.rec0", _lambda(_NAT, lambda _: result), zero, step, n)
 
 
-def _nat_cases(result, zero, successor, n):
-    return _nat_rec(
-        result, zero, _lambda(_NAT, lambda k: _lambda(result, lambda _: successor(k))), n
+def _nat_cases(result, zero, successor, n, *, sort=0):
+    return _app(
+        f"Nat.rec{sort}", _lambda(_NAT, lambda _: result), zero,
+        _lambda(_NAT, lambda k: _lambda(result, lambda _: successor(k))), n,
     )
 
 
