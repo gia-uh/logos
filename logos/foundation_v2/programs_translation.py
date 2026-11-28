@@ -140,11 +140,9 @@ def _source_language_translator():
 
 
 def _elaborate_program_input(artifact: bytes, source_ref: str) -> _ObligationEvidence:
-    from . import wire
+    from .program_evidence import _program_translator
 
-    translator, prelude = _source_language_translator()
-    output = json.loads(translator.translate(json.loads(artifact), program_ref=source_ref))
-    declarations = [*prelude(), *output["declarations"]]
-    selected = next(entry for entry in declarations if entry["id"] == output["target"])
-    artifact = wire.encode(declarations, output["target"], program_ref=source_ref)
-    return _ObligationEvidence(artifact, output["target"], selected["type"])
+    native = _program_translator().translate(json.loads(artifact), program_ref=source_ref)
+    output = json.loads(native)
+    selected = next(entry for entry in output["declarations"] if entry["id"] == output["target"])
+    return _ObligationEvidence(native, output["target"], selected["type"])
