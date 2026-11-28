@@ -1,7 +1,16 @@
 name: Trusted foundation freeze
 on:
   pull_request_target:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open pull request number
+        type: number
+        required: true
 
 permissions:
   contents: read
@@ -10,35 +19,22 @@ permissions:
 
 jobs:
   freeze:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      BASE: ${{ github.event.pull_request.base.sha }}
-      HEAD: ${{ github.event.pull_request.head.sha }}
-      FOUNDATION_PR: ${{ github.event.number }}
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request }}
       FOUNDATION_OWNER_ID: ${{ vars.FOUNDATION_OWNER_ID }}
       FOUNDATION_REVIEWER_ID: ${{ vars.FOUNDATION_REVIEWER_ID }}
-      STATUS_CONTEXT: logos/trusted-foundation-freeze
     steps:
-      - name: Set pending status on the proposed commit
-        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f state=pending -f context="$STATUS_CONTEXT" --silent
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: refs/heads/main
           fetch-depth: 1
-      - name: Inspect proposed tree using the base gate
-        id: gate
+      - name: Recheck authenticated live reviews from the trusted main policy
         run: |
-          git fetch --no-tags --depth=1 origin "refs/pull/$FOUNDATION_PR/head"
-          test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
-          python3 checker/foundation/freeze.py "$BASE" "$HEAD"
-      - name: Post freeze verdict on the proposed commit
-        if: always()
-        env:
-          GATE: ${{ steps.gate.outcome }}
-        run: |
-          state=failure
-          if [ "$GATE" = success ]; then
-            state=success
+          if [ -n "$PR_NUMBER" ]; then
+            python3 checker/foundation/reconcile.py --pr "$PR_NUMBER"
+          else
+            python3 checker/foundation/reconcile.py
           fi
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f state="$state" -f context="$STATUS_CONTEXT" --silent

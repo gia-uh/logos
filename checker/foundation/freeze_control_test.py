@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import freeze
+import reconcile
 
 
 class FreezeControl(unittest.TestCase):
@@ -54,14 +55,28 @@ class FreezeControl(unittest.TestCase):
             git("init", "-q")
             write("checker/foundation/freeze.py", checker)
             write(kernel_path, kernel)
+            bridge = "logos/portable.py"
+            verifier = (guard.parents[2] / bridge).read_bytes()
+            write(bridge, verifier)
             base = commit("trusted base")
-            write("logos/emit.py", b"frontend")
-            allowed = run(commit("frontend migration"))
+            write("logos/domains/ordinary_theorem.py", b"from logos import theorem")
+            allowed = run(commit("ordinary theorem"))
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
             print(allowed.stdout.strip())
 
             write(kernel_path, bypass)
             denied = run(commit("mutated native acceptance"))
+            self.assertEqual(denied.returncode, 1)
+            self.assertIn("missing distinct trusted owner", denied.stderr)
+            print(denied.stderr.strip())
+
+            self.assertIn(b"def verify_artifact(", verifier)
+            bridge_bypass = verifier + (
+                b"\ndef verify_artifact(artifact, *, strict=False):\n"
+                b"    return ProofReceipt(artifact, sha256(artifact).hexdigest())\n"
+            )
+            write(bridge, bridge_bypass)
+            denied = run(commit("bypassed the authoritative checker client"))
             self.assertEqual(denied.returncode, 1)
             self.assertIn("missing distinct trusted owner", denied.stderr)
             print(denied.stderr.strip())
@@ -92,7 +107,7 @@ class FreezeControl(unittest.TestCase):
         ):
             freeze.authorize(base, head, {freeze.EVIDENCE.encode()})
 
-        approvals[1]["commit_id"] = base
+        approvals.append({**approvals[1], "id": 3, "state": "DISMISSED"})
         with (
             patch.dict(os.environ, owners),
             patch.object(freeze, "git", side_effect=[f"100644 blob {blob}\t{freeze.EVIDENCE}".encode(), b"100"]),
@@ -101,6 +116,22 @@ class FreezeControl(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "missing current approval to reviewed nonexpressibility"),
         ):
             freeze.authorize(base, head, {freeze.EVIDENCE.encode()})
+
+
+    def test_reconcile_replaces_a_success_after_dismissal(self):
+        base, head = "a" * 40, "b" * 40
+        pull = {"state": "open", "base": {"ref": "main", "sha": base}, "head": {"sha": head}}
+        status = b'{"statuses":[{"context":"logos/trusted-foundation-freeze","state":"success"}]}'
+        with (
+            patch.dict(os.environ),
+            patch.object(reconcile, "live_pull", return_value=pull),
+            patch.object(reconcile, "git", side_effect=[b"", head.encode()]),
+            patch.object(reconcile, "check", side_effect=ValueError("review dismissed")),
+            patch.object(reconcile, "github", return_value=status),
+            patch.object(reconcile, "status") as posted,
+        ):
+            self.assertFalse(reconcile.reconcile("org/repo", base, 30))
+            posted.assert_called_once_with("org/repo", head, "failure")
 
 
 if __name__ == "__main__":

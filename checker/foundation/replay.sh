@@ -9,8 +9,15 @@ trap 'rmdir "$neutral"' EXIT
 cd "$neutral"
 
 for name in dependent-identity equality-transport changing-index unreachable; do
-    "$checker" check --json --strict "$fixtures/$name.json" |
-        jq -e '.protocol_version == 2 and .status == "verified" and .assumptions == []'
+    artifact="$fixtures/$name.json"
+    actual=$("$checker" check --json --strict "$artifact")
+    jq -e --slurpfile artifact "$artifact" '
+        $artifact[0] as $submitted |
+        .protocol_version == 2 and .status == "verified" and .assumptions == [] and
+        .format == $submitted.format and .foundation == $submitted.foundation and
+        .target == $submitted.target and
+        .type == ($submitted.declarations[] | select(.id == $submitted.target) | .type)
+    ' <<< "$actual"
 done
 
 status=0

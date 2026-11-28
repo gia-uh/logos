@@ -5,11 +5,15 @@ import re
 import subprocess
 import sys
 
-# The native build and verification jobs do not import these trees.
-FRONTEND_OR_DOCS = (b"logos/", b"tests/", b"book/", b"examples/", b"docs/")
+# These paths can author candidate proofs. Verification and receipts live in
+# the protected bridge or native checker, outside these prefixes.
+AUTHORING = (b"logos/domains/", b"logos/tactics/", b"book/examples/", b"examples/")
+DOCS = (b"book/", b"docs/")
+
 CONTROLS = (
     b".github/",
     b"checker/foundation/freeze.py",
+    b"checker/foundation/reconcile.py",
     b"checker/foundation/freeze_control_test.py",
     b"checker/foundation/freeze-policy.md",
 )
@@ -74,6 +78,14 @@ def authorize(base, head, paths):
             raise ValueError(f"missing current approval to {attestation}")
 
 
+def authoring_only(path):
+    if path.startswith(AUTHORING):
+        return path.endswith(b".py") and not path.endswith(b"/__init__.py")
+    if path.startswith(DOCS):
+        return path.endswith(b".md")
+    return False
+
+
 def check(base, head):
     for oid in (base, head):
         if not re.fullmatch(r"[0-9a-f]{40}", oid) or git("cat-file", "-t", oid).strip() != b"commit":
@@ -87,7 +99,7 @@ def check(base, head):
         for rule in CONTROLS
     ):
         raise ValueError("the proposal edits freeze controls")
-    protected = {path for path in paths if not path.startswith(FRONTEND_OR_DOCS)}
+    protected = {path for path in paths if not authoring_only(path)}
     if protected:
         authorize(base, head, paths)
     return len(paths), len(protected)

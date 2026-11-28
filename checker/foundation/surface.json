@@ -18,11 +18,12 @@
     "checker/src/main.rs and the v2 parser, checker, generator and reducer in checker/src/foundation/",
     "checker/Cargo.toml and checker/Cargo.lock, Rust toolchain, serde and transitive locked dependencies",
     "native build, installation and discovery, including repository configuration, CI and packaging",
+    "Python checker invocation, strict policy, receipt and source association, release and integration entry points",
     "checker/foundation/ specification, wire contract and governance, plus the base-trusted workflow"
   ],
   "excluded_from_native_judgment": [
     "legacy proof rules reached only through explicit v1 dispatch",
     "Python elaboration, VC generation, source and receipt association"
   ],
-  "freeze": "Default-deny paths outside explicitly classified frontend and documentation directories. Final migration freeze requires corpus evidence and owner action."
+  "freeze": "Default-deny paths outside explicitly classified authoring and documentation paths. Final migration freeze requires corpus evidence and owner action."
 }
