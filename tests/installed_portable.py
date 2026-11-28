@@ -69,6 +69,42 @@ def replay(recipient, *args, offline, code=0, show_output=True):
     return run([*command, "--chdir", "/", "--", "/logos", *args], recipient, code=code, show_output=show_output)
 
 
+def native_proposition(statement, declarations):
+    """Encode the proposition-only fixture targets independently of the author wheel."""
+    positions = {item["id"]: len(declarations) - index - 1
+                 for index, item in enumerate(declarations)}
+
+    def encode(node):
+        tag = node["tag"]
+        if tag == "symbol":
+            return {"tag": "var", "index": positions[node["id"]]}
+        name = {"and": "logic.And.0.0", "implies": "logic.Implies.0.0"}[tag]
+        return {"tag": "app", "function": {"tag": "app", "function": {"tag": "global", "id": name},
+                                               "argument": encode(node["left"])},
+                "argument": encode(node["right"])}
+
+    result = encode(statement)
+    for item in reversed(declarations):
+        assert item["sort"] == "prop"
+        result = {"tag": "pi", "domain": {"tag": "universe", "level": 0}, "body": result}
+    return result
+
+
+def change_right_projection(document, identifier):
+    declaration = next(item for item in document["declarations"] if item["id"] == identifier)
+    term = declaration["body"]
+    while term["tag"] == "lambda":
+        term = term["body"]
+    arguments = []
+    while term["tag"] == "app":
+        arguments.append(term["argument"])
+        term = term["function"]
+    assert term == {"tag": "global", "id": "logic.And.0.0.elim.0"}
+    selector = arguments[1]["body"]["body"]
+    assert selector == {"tag": "var", "index": 0}
+    selector["index"] = 1
+
+
 def arithmetic(cold, recipient, evidence, help_text, env, offline):
     heading = "To replay and author integer identities:\n"
     commands = help_text.split(heading)[1].split("\n\n")[0].splitlines()
@@ -1637,9 +1673,9 @@ def main():
         authored = json.loads(replay(
             recipient, "inspect", "--json", "authored.logos", offline=options.offline
         ).stdout)
-        for field in ("theory", "declarations", "statement", "statement_text", "custom_axioms", "steps"):
-            assert authored[field] == hand_written[field]
-        assert authored["artifact_sha256"] != hand_written["artifact_sha256"]
+        assert authored["protocol_version"] == 2 and authored["assumptions"] == []
+        assert authored["type"] == native_proposition(hand_written["statement"], hand_written["declarations"])
+        assert (recipient / "authored.logos").read_bytes() != (recipient / "authorization.logos").read_bytes()
         shutil.copy2(recipient / "authored.logos", evidence / "authored.logos")
         p5 = evidence / "recipient"
         p5.mkdir(exist_ok=True)
@@ -1650,9 +1686,8 @@ def main():
         (cold / "cold_author.py").write_text(COLD_AUTHOR)
         run(["python", "cold_author.py"], cold, env=env)
         checked = json.loads(run(["logos", "inspect", "--json", "cold.logos"], cold, env=env).stdout)
-        assert checked["statement"] == hand_written["statement"]
-        assert checked["custom_axioms"] == []
-        assert checked["steps"][-1]["binder"] == "permission"
+        assert checked["type"] == authored["type"]
+        assert checked["assumptions"] == []
         shutil.copy2(cold / "cold_author.py", evidence / "cold_author.py")
         shutil.copy2(cold / "cold.logos", evidence / "cold.logos")
 
@@ -1672,24 +1707,24 @@ def main():
         conditional = json.loads(replay(
             recipient, "inspect", "--json", filename, offline=options.offline
         ).stdout)
-        for field in ("theory", "declarations", "statement", "statement_text", "custom_axioms", "steps"):
-            assert conditional[field] == reference[field]
-        assert conditional["statement_text"] == "Q"
-        [used] = conditional["custom_axioms"]
-        assert used["id"] == "A"
-        assert used["statement_text"] == 'P["p2"]:prop ∧ Q["p1"]:prop'
-        assert used["path"] == ["proof", 'lemma["L"].proof', 'lemma["L"].proof.proof']
+        assert conditional["protocol_version"] == 2
+        assert conditional["type"] == native_proposition(reference["statement"], reference["declarations"])
+        [archived_axiom] = reference["custom_axioms"]
+        [used] = conditional["assumptions"]
+        assert used["id"] == archived_axiom["id"] == "A"
+        assert archived_axiom["path"] == ["proof", 'lemma["L"].proof', 'lemma["L"].proof.proof']
+        assert used["type"] == native_proposition(archived_axiom["statement"], reference["declarations"])
 
         changed = json.loads((recipient / filename).read_text())
-        changed["lemmas"][0]["proof"]["tag"] = "and_elim_l"
+        change_right_projection(changed, "L")
         (recipient / "invalid-dependencies.logos").write_text(json.dumps(changed))
         for operation in ("check", "inspect"):
             denied = replay(recipient, operation, "--json", "--strict", filename,
                             offline=options.offline, code=3)
             policy = json.loads(denied.stdout)
             assert policy["status"] == "policy_denied"
-            assert policy["custom_axioms"] == [used]
-            assert ("steps" in policy) == (operation == "inspect")
+            assert policy["assumptions"] == [used]
+            assert policy["type"] == conditional["type"]
             old_flag = replay(recipient, operation, "--deny-custom-axioms", filename,
                               offline=options.offline, code=2)
             assert "unexpected argument" in old_flag.stderr
@@ -1698,7 +1733,7 @@ def main():
                                  offline=options.offline, code=1)
                 assert not invalid.stdout
                 error = json.loads(invalid.stderr)
-                assert error["status"] == "error" and "proof conclusion mismatch" in error["error"]
+                assert error["status"] == "error" and "type mismatch" in error["error"]
         for artifact in ("dependencies.logos", filename, "invalid-dependencies.logos"):
             shutil.copy2(recipient / artifact, evidence / artifact)
 

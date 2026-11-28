@@ -58,9 +58,9 @@ def test_euclid_exports_a_strict_certificate(tmp_path):
         text=True,
         check=True,
     )
-    assert "Verified with 0 custom axioms" in checked.stdout
-    assert "euclid" in checked.stdout
-    assert "prime" in checked.stdout
+    assert "Status      verified" in checked.stdout
+    assert 'Target      "euclid"' in checked.stdout
+    assert "prime" in str(number_theory.euclid.statement)
 
 
 def test_the_inverted_difference_fails_in_the_consecutive_divisor_lemma(tmp_path):

@@ -1,12 +1,14 @@
 from __future__ import annotations
+from hashlib import sha256
 import inspect
 from typing import get_type_hints
 from logos.expr import Expr, Var, ForallNode
 from logos.helpers import normalize_order
 from logos.goal import Goal
 from logos.runner import run, TacticFailed
+from logos.foundation_v2.wire import FORMAT as FOUNDATION_FORMAT
 from logos.portable import (
-    LogosProofError, ProofReceipt, artifact_bytes, inspect_artifact,
+    LogosProofError, ProofReceipt, artifact_bytes, import_artifact, inspect_artifact,
     statement_declarations, verify_artifact,
 )
 
@@ -50,6 +52,8 @@ class _Proof:
         self._evidence = None
         self._evidence_key = None
         self._checked_spec = None
+        self._source_sha256 = None
+        self._translator_factory = None
         self._claim = None
         self._strategy = None
 
@@ -149,11 +153,16 @@ class _Proof:
             return None
         try:
             self._revalidate()
-            current = artifact_bytes(
+            source = artifact_bytes(
                 self.name, self.statement, self.declarations, self._evidence,
                 annotations=self._annotations(),
             )
-            same_spec = _matches_spec(self._proof_spec, self._checked_spec)
+            same_spec = (_matches_spec(self._proof_spec, self._checked_spec)
+                         and sha256(source).digest() == self._source_sha256)
+            current = None
+            if same_spec:
+                translator = self._translator_factory() if self._translator_factory else None
+                current = import_artifact(source, translator=translator)
         except (LogosProofError, TypeError, RecursionError):
             current, same_spec = None, False
         if not same_spec or current != receipt.artifact:
@@ -165,12 +174,10 @@ class _Proof:
         return self.receipt is not None
 
     def inspect(self) -> str:
-        """Return the Rust checker's Markdown reading of the current receipt.
+        """Return Markdown for the current receipt after native replay.
 
-        The reading is produced from the exact artifact bytes that the Rust
-        checker verified; it is never reconstructed in Python. Authored claim,
-        strategy and ``p.note`` commentary travel in those bytes and are
-        labelled as commentary by the checker.
+        Python renders the native judgment, including the checked type and
+        reachable assumptions.
         """
         had_receipt = self._receipt is not None
         receipt = self.receipt
@@ -241,9 +248,9 @@ class Theorem(_Proof):
         status = "certified" if self.certified else "unverified"
         return f"Theorem[{status}]({self.name!r})"
 
-    def check(self):
+    def check(self, **options):
         """Check this theorem now and certify its actual evidence."""
-        return check(self)
+        return check(self, **options)
 
 
 def _build_from_fn(fn, cls):
@@ -298,15 +305,19 @@ class _GroundProof(_Proof):
         self._proof_spec = proof
 
 
-def check(thm):
+def check(thm, *, format=FOUNDATION_FORMAT, strict=False, translator_factory=None):
     """Run the tactics and certify their actual evidence with the Rust checker."""
     declaration = getattr(thm, "__logos_function__", None)
     if declaration is not None:
+        if format != FOUNDATION_FORMAT or translator_factory is not None:
+            raise LogosProofError("select program proof checking through its domain provider")
         return declaration.check()
     if not isinstance(thm, _Proof):
         raise TypeError(
             f"logos.check: expected Theorem or _GroundProof, got {type(thm).__name__!r}"
         )
+    if format != FOUNDATION_FORMAT:
+        raise LogosProofError(f"unsupported verification format {format!r}")
     from logos import evidence_cache
 
     thm._receipt = None
@@ -317,11 +328,15 @@ def check(thm):
     evidence_cache._begin()
     try:
         evidence = thm._compile_evidence(force_run=True)
-        artifact = artifact_bytes(
+        source = artifact_bytes(
             name, statement, declarations, evidence, refresh_lemmas=True,
             annotations=thm._annotations(),
         )
-        receipt = verify_artifact(artifact)
+        translator = translator_factory() if translator_factory else None
+        artifact = import_artifact(source, translator=translator)
+        receipt = verify_artifact(artifact, strict=True) if strict else verify_artifact(artifact)
+        thm._source_sha256 = sha256(source).digest()
+        thm._translator_factory = translator_factory
         thm._checked_spec = saved_spec
         thm._evidence = evidence
         thm._receipt = receipt

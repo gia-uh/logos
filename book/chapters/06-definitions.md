@@ -157,7 +157,7 @@ for theorem in (
     print(f"{theorem.name}: {theorem.certified}")
 ```
 
-In **Proof**, look for the citation of the checked square lemma. The receipt identifies checked lemmas by their propositions. Step 67 cites the square lemma and points back to its derivation at step 60. Follow the references from that derivation to step 53, where the square proof cites the scaling lemma. Which of those citations is direct in the final theorem, and which is transitive? In **Custom axioms**, look for the count. The divisibility body belongs under **Domains and definitions**.
+The reading below gives the theorem's native type and the postulates it reaches. The certificate also carries every checked declaration the proof cites, so you can follow the chain from `divides_square_of_multiple` to `divides_square`, to the scaling lemma, and to `divides_product`. Which citation is direct in the final theorem, and which is transitive? The **Reachable postulates** section must say `None.` The divisibility body stays in the Python source under **Domains and definitions**.
 
 ::: proof
 ```python {run continue echo=false}

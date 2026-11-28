@@ -69,14 +69,16 @@ def test_the_lesson_tangles_proves_and_exports(tmp_path):
     assert module.common_divisor.certified
     logos.export_proof(module.common_divisor, tmp_path / "vecinos.logos")
     result = subprocess.run(
-        [CHECKER, "check", "--strict", "vecinos.logos"],
+        [CHECKER, "check", "--json", "--strict", "vecinos.logos"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "Verified with 0 custom axioms" in result.stdout
-    assert "common_divisor" in result.stdout
+    judgment = json.loads(result.stdout)
+    assert judgment["protocol_version"] == 2
+    assert judgment["target"] == "common_divisor"
+    assert judgment["status"] == "verified" and judgment["assumptions"] == []
 
 
 def test_one_sign_inversion_reports_the_authored_line_and_both_equalities(tmp_path):
@@ -206,14 +208,16 @@ def test_the_euclid_chapter_tangles_proves_and_exports(tmp_path):
         pytest.skip("install the Rust logos checker to certify the lesson")
 
     result = subprocess.run(
-        [CHECKER, "check", "--strict", "euclides.logos"],
+        [CHECKER, "check", "--json", "--strict", "euclides.logos"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "Verified with 0 custom axioms" in result.stdout
-    assert "euclid" in result.stdout
+    judgment = json.loads(result.stdout)
+    assert judgment["protocol_version"] == 2
+    assert judgment["target"] == "euclid"
+    assert judgment["status"] == "verified" and judgment["assumptions"] == []
 
 
 def test_the_euclid_mutation_fails_at_the_consecutive_divisor_lemma(tmp_path):

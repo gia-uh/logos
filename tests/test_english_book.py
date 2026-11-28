@@ -54,7 +54,7 @@ ORDER = [
 EXPECTED = {
     "00-introduction.md": ["trusted", "Rust checker"],
     "01-quick-start.md": ["checked: True"],
-    "02-first-proof.md": ["Checked proof", "Author's commentary (not checked)", "Uses zero custom axioms."],
+    "02-first-proof.md": ["Checked foundation proof", "Reachable postulates", "None."],
     "03-conjunction.md": ["and_swap: True", "and_regroup: True"],
     "04-cases.md": [
         "dilemma: True",
@@ -65,9 +65,9 @@ EXPECTED = {
     "05-witnesses.md": ["even_sum: True", "even_multiple: True", "pair_witness: True"],
     "06-definitions.md": [
         '<section class="proof">',
-        "Uses zero custom axioms.",
-        "This uses the earlier checked lemma.",
-        "The conclusion follows from (73).",
+        "Checked foundation proof",
+        "Reachable postulates",
+        "None.",
         "divides_cube: True",
         "divides_square_through: True",
         "divides_product: True",
@@ -401,13 +401,10 @@ def test_euclid_chapter_exports_a_strict_certificate(tmp_path):
     assert "euclid: True" in html
     proof = re.search(r'<section class="proof">(.*?)</section>', html, re.S)
     assert proof
-    assert "Checked proof" in proof[1]
-    assert "Uses zero custom axioms." in proof[1]
+    assert "Checked foundation proof" in proof[1]
+    assert "Reachable postulates" in proof[1]
+    assert "None." in proof[1]
     assert 'id="what-the-reader-should-be-able-to-check"' in html
-    conclusion = re.search(r"The conclusion follows from \((\d+)\)", proof[1])
-    assert conclusion
-    steps = [int(n) for n in re.findall(r"<strong>\((\d+)\)</strong>", proof[1])]
-    assert steps == list(range(1, int(conclusion[1]) + 1))
     for filename, statement in [
         ("euclid.logos", "euclid"),
         ("two-more-primes.logos", "two_more_primes"),
@@ -419,8 +416,8 @@ def test_euclid_chapter_exports_a_strict_certificate(tmp_path):
             text=True,
             check=True,
         )
-        assert "Verified with 0 custom axioms" in checked.stdout
-        assert statement in checked.stdout
+        assert "Status      verified" in checked.stdout
+        assert f'Target      "{statement}"' in checked.stdout
 
 
 @pytest.mark.parametrize("candidate", ["f", "f + 2"])
@@ -464,7 +461,7 @@ def test_lock_chapter_matches_standalone_model_and_checks_handoff(tmp_path):
             [CHECKER, "check", "--strict", filename], cwd=tmp_path,
             env=environment(), capture_output=True, text=True, check=True,
         )
-        assert "Verified with 0 custom axioms" in checked.stdout
+        assert "Status      verified" in checked.stdout
     subprocess.run(
         [sys.executable, "-I", str(ROOT / "examples" / "two_client_lock.py"),
          "--verify", "two-client-lock.logos"],

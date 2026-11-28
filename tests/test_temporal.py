@@ -4,6 +4,8 @@ import subprocess
 
 import pytest
 
+from logos.foundation_v2 import wire
+
 from logos import LogosProofError
 from logos.domains.temporal import Formula, TemporalCounterexample, TemporalModel, Trace
 from logos.domains.transition_systems import FiniteTransitionSystem
@@ -107,7 +109,7 @@ def test_strict_recorded_and_universal_evidence(tmp_path):
         result = subprocess.run(
             ["logos", "check", "--strict", "--json", str(path)], check=True, capture_output=True,
         )
-        assert json.loads(result.stdout)["custom_axioms"] == []
+        assert json.loads(result.stdout)["assumptions"] == []
     with pytest.raises(ValueError, match="illegal"):
         good.verify_claim(CLAIM, 2, tmp_path / "claim-3.logos", trace=FAIL, expect=False)
 
@@ -128,13 +130,15 @@ def test_exact_replay_rejects_changed_declarations_and_tampering(tmp_path):
     ):
         with pytest.raises(LogosProofError, match="does not match"):
             declaration.verify_claim(formula, bound, path, **options)
-    bundle = json.loads(path.read_bytes())
-    original = bundle.copy()
-    bundle["custom_axioms"] = ["untrusted"]
+    original = path.read_bytes()
+    bundle = json.loads(original)
+    bundle["declarations"].append(wire.postulate("untrusted", wire.global_("Int"), "test mutation"))
     path.write_text(json.dumps(bundle))
     with pytest.raises(LogosProofError, match="zero custom axioms"):
         good.verify_claim(CLAIM, 2, path, trace=ACK)
-    bundle = original | {"proof": {"tampered": True}}
+    bundle = json.loads(original)
+    target = next(item for item in bundle["declarations"] if item["id"] == bundle["target"])
+    target["body"] = {"tampered": True}
     path.write_text(json.dumps(bundle))
     with pytest.raises(LogosProofError, match="Rust logos check failed"):
         good.verify_claim(CLAIM, 2, path, trace=ACK)

@@ -7,6 +7,8 @@ import subprocess
 import pytest
 
 import logos
+from logos.foundation_v2 import wire
+from logos.foundation_v2.translate import _globals, _spine
 from logos.kernel import (
     AndElimL, AndElimR, AndIntro, AxiomRef, CaseAnalysis, ExFalso, HypRef,
     ImpliesElim, ImpliesIntro, NotElim, NotIntro, OrIntroL, OrIntroR,
@@ -17,8 +19,14 @@ from logos.tactics import (
 
 
 pytestmark = pytest.mark.skipif(shutil.which("logos") is None, reason="install the Rust logos CLI")
-EXPECTED = "(Authenticated ∧ Authorized) → Authorized"
-DERIVED = "(Authenticated ∧ Authorized) → Authenticated"
+def declaration(bundle, name=None):
+    return next(item for item in bundle["declarations"] if item["id"] == (name or bundle["target"]))
+
+
+def conclusion(term):
+    while term["tag"] == "lambda":
+        term = term["body"]
+    return term
 
 
 @pytest.fixture(autouse=True)
@@ -105,14 +113,13 @@ def test_checked_artifact_is_current_for_its_exact_evidence(kind, tmp_path, invo
     # Mutate the original attachment in place with statement and context fixed.
     proof._proof_spec[1] = project_authenticated
     assert not proof.certified
-    with pytest.raises(logos.LogosProofError, match="proof conclusion mismatch") as failure:
+    with pytest.raises(logos.LogosProofError, match="type mismatch"):
         logos.check(proof)
-    assert EXPECTED in str(failure.value)
-    assert DERIVED in str(failure.value)
     assert len(invocations) == 2
     first, wrong = (json.loads(call[1]) for call in invocations)
-    first["proof"]["body"]["tag"] = "and_elim_l"
-    assert wrong == first
+    assert first["target"] == wrong["target"]
+    assert declaration(first)["type"] == declaration(wrong)["type"]
+    assert declaration(first)["body"] != declaration(wrong)["body"]
     assert invocations[-1][2].returncode == 1
     assert invocations[-1][2].stdout == b""
     assert not proof.certified
@@ -136,22 +143,13 @@ def test_changed_declaration_context_clears_verification(kind, change, invocatio
         diagnostic = "undeclared proposition"
     else:
         authenticated.type = int
-        diagnostic = "has sort int, expected prop"
+        diagnostic = "legacy and expects prop, got int"
     assert not proof.certified
     with pytest.raises(logos.LogosProofError, match=diagnostic):
         check(proof)
     assert proof.receipt is None
-    assert json.loads(receipt.artifact)["declarations"][0]["sort"] == "prop"
-    if change == "undeclared":
-        assert len(invocations) == 1  # Export rejects the unresolved symbol.
-    else:
-        assert len(invocations) == 2
-        assert invocations[-1][2].returncode == 1
-        original = json.loads(invocations[0][1])
-        changed = json.loads(invocations[-1][1])
-        assert original["target"] == changed["target"]
-        if kind != "automatic":
-            assert original["proof"] == changed["proof"]
+    assert declaration(json.loads(receipt.artifact))["type"]["domain"] == wire.universe(0)
+    assert len(invocations) == 1  # Ill-scoped or ill-typed input is rejected before native replay.
 
 
 def test_capability_handshake_is_measured_once_for_an_unchanged_checker(checker_calls):
@@ -266,7 +264,11 @@ def test_warm_capability_cache_still_rejects_changed_evidence(checker_calls):
     artifact = proof.receipt.artifact
 
     document = json.loads(artifact)
-    document["proof"]["body"]["tag"] = "and_elim_l"
+    head, arguments = _spine(conclusion(declaration(document)["body"]))
+    assert head == wire.global_("logic.And.0.0.elim.0")
+    selector = arguments[-2]["body"]["body"]
+    assert selector == wire.var(0)
+    selector["index"] = 1
     changed = json.dumps(document, separators=(",", ":")).encode() + b"\n"
     with pytest.raises(logos.LogosProofError, match="Rust logos check failed"):
         logos.portable.verify_artifact(changed)
@@ -290,7 +292,7 @@ def test_statement_mutation_and_recheck(kind, invocations):
     # Mutate the existing statement object, keeping its context and tactics.
     proof.statement.consequent = proof.declarations[0]
     assert not proof.certified
-    with pytest.raises(logos.LogosProofError, match="proof conclusion mismatch"):
+    with pytest.raises(logos.LogosProofError, match="type mismatch"):
         logos.check(proof)
     assert proof.receipt is None
     assert old.artifact_sha256 != hashlib.sha256(invocations[-1][1]).hexdigest()
@@ -305,13 +307,14 @@ def test_automatic_replacement_needs_a_new_rust_check(invocations):
     assert not proof.certified
     assert logos.prove(proof).certified
     replacement = proof.receipt
-    assert original.artifact_sha256 != replacement.artifact_sha256
+    assert original.artifact == replacement.artifact  # Recompilation normalizes to the same checked term.
     assert len(invocations) == 2
     assert invocations[-1][0][1:] == ["check", "--json", "-"]
     assert invocations[-1][1] == replacement.artifact
     verdict = json.loads(invocations[-1][2].stdout)
-    assert verdict["artifact_sha256"] == replacement.artifact_sha256
-    assert verdict["statement_text"] == EXPECTED
+    submitted = json.loads(replacement.artifact)
+    assert verdict["type"] == declaration(submitted)["type"]
+    assert verdict["assumptions"] == []
 
 
 def test_stale_theorem_flag_does_not_bypass_lemma_verification(invocations):
@@ -321,7 +324,7 @@ def test_stale_theorem_flag_does_not_bypass_lemma_verification(invocations):
     dependency.statement.consequent = dependency.declarations[0]
     assert not dependency.certified
     target = logos.Theorem(dependency.statement, name="via_theorem").proof(apply(dependency))
-    with pytest.raises(logos.LogosProofError, match=r'lemma\["authorization"\].*proof conclusion mismatch'):
+    with pytest.raises(logos.LogosProofError, match="type mismatch"):
         logos.check(target)
     assert len(invocations) == 2
     assert invocations[-1][2].returncode == 1
@@ -344,9 +347,9 @@ def test_transitive_mutation_clears_current_certification_before_recheck(change,
     original_path = tmp_path / "original.logos"
     original_receipt = logos.export_proof(target, original_path)
     original = json.loads(original_receipt.artifact)
-    assert original["proof"] == {"tag": "theorem_ref", "id": "L"}
-    assert original["lemmas"][0]["proof"]["proof"] == {"tag": "axiom_ref", "id": "A"}
-    assert original["custom_axioms"][0]["id"] == "A"
+    assert "L" in _globals(declaration(original)["body"])
+    assert "A" in _globals(declaration(original, "L")["body"])
+    assert declaration(original, "A")["kind"] == "postulate"
     assert len(invocations) == 2
     valid = axiom.statement if change == "axiom-statement" else lemma._evidence
     invalid_term = AndElimL(AxiomRef(axiom))
@@ -360,7 +363,7 @@ def test_transitive_mutation_clears_current_certification_before_recheck(change,
     assert not target.certified
     assert target.receipt is None
     assert len(invocations) == 2
-    with pytest.raises(logos.LogosProofError, match=r'lemma\["L"\].*proof conclusion mismatch'):
+    with pytest.raises(logos.LogosProofError, match="type mismatch"):
         logos.check(target)
     _, rejected, result = invocations[-1]
     assert len(invocations) == 3 and result.returncode == 1
@@ -368,13 +371,11 @@ def test_transitive_mutation_clears_current_certification_before_recheck(change,
     assert json.loads(result.stderr)["status"] == "error"
     changed = json.loads(rejected)
     assert changed["target"] == original["target"]
-    assert changed["proof"] == original["proof"]
-    expected = json.loads(original_receipt.artifact)
+    assert declaration(changed) == declaration(original)
     if change == "axiom-statement":
-        expected["custom_axioms"][0]["statement"]["right"] = {"tag": "symbol", "id": "p2"}
+        assert declaration(changed, "A")["type"] != declaration(original, "A")["type"]
     else:
-        expected["lemmas"][0]["proof"]["tag"] = "and_elim_l"
-    assert changed == expected
+        assert declaration(changed, "L")["body"] != declaration(original, "L")["body"]
     assert not target.certified
     assert original_path.read_bytes() == original_receipt.artifact
 
@@ -398,19 +399,22 @@ def test_apply_accepts_an_axiom_and_automatic_proof_accepts_a_lemma_hint(invocat
     axiom.certified = True  # Author flags cannot certify anything.
     direct = logos.prove(axiom.statement, [apply(axiom)])
     logos.check(direct)
-    assert json.loads(direct.receipt.artifact)["proof"] == {"tag": "axiom_ref", "id": "A"}
+    assert "A" in _globals(declaration(json.loads(direct.receipt.artifact))["body"])
     assert not lemma.certified
     assert logos.prove(target, hints=[lemma]).certified
     assert not lemma.certified  # Target check validates reachable lemma evidence, not the lemma object.
-    assert json.loads(invocations[-1][2].stdout)["custom_axioms"][0]["id"] == "A"
-    assert json.loads(target.receipt.artifact)["target"] == {"tag": "symbol", "id": "p1"}
+    verdict = json.loads(invocations[-1][2].stdout)
+    assert [item["id"] for item in verdict["assumptions"]] == ["A"]
+    assert verdict["type"]["body"]["body"] == wire.var(1)
 
     pair = logos.prove(q & q, [split(), [apply(lemma)], [apply(lemma)]])
     logos.check(pair)
     bundle = json.loads(pair.receipt.artifact)
-    assert len(bundle["lemmas"]) == len(bundle["custom_axioms"]) == 1
-    assert bundle["proof"]["left"] == bundle["proof"]["right"] == {"tag": "theorem_ref", "id": "L"}
-    assert len(json.loads(invocations[-1][2].stdout)["custom_axioms"]) == 1
+    assert sum(item["id"] == "L" and item["kind"] == "theorem" for item in bundle["declarations"]) == 1
+    assert sum(item["kind"] == "postulate" for item in bundle["declarations"]) == 1
+    _, arguments = _spine(conclusion(declaration(bundle)["body"]))
+    assert arguments[-2] == arguments[-1] and "L" in _globals(arguments[-1])
+    assert [item["id"] for item in json.loads(invocations[-1][2].stdout)["assumptions"]] == ["A"]
 
 
 def test_missing_lemma_proof_cannot_become_an_assumption(invocations):
@@ -426,9 +430,9 @@ def test_missing_lemma_proof_cannot_become_an_assumption(invocations):
     assert not target.certified
 
     lemma.proof(apply(lemma))
-    with pytest.raises(logos.LogosProofError, match="cyclic theorem dependency"):
+    with pytest.raises(logos.LogosProofError, match="cyclic theorem reference"):
         logos.check(logos.prove(q, [apply(lemma)]))
-    assert invocations[-1][2].returncode == 1
+    assert not invocations
 
 
 def test_conflicting_dependency_ids_are_rejected(invocations):
@@ -444,9 +448,10 @@ def test_local_apply_is_scoped_and_checks(invocations):
     a = logos.var("Authenticated", bool)
     proof = logos.prove(a >> a, [intro("h"), apply("h")])
     assert logos.check(proof).certified
-    assert json.loads(invocations[-1][2].stdout)["statement_text"] == "Authenticated → Authenticated"
+    expected = wire.pi(wire.universe(0), wire.app(wire.global_("logic.Implies.0.0"), wire.var(0), wire.var(0)))
+    assert json.loads(invocations[-1][2].stdout)["type"] == expected
     outside = logos.prove(a, [exact(HypRef("h"))])
-    with pytest.raises(logos.LogosProofError, match="out-of-scope hypothesis"):
+    with pytest.raises(logos.LogosProofError, match="out-of-scope reference"):
         logos.check(outside)
     assert not outside.certified
 
@@ -478,10 +483,11 @@ def test_installed_case_tactics_discharge_both_disjuncts(invocations):
     ])
     assert logos.check(proof).certified
     bundle = json.loads(invocations[-1][1])
-    split_term = bundle["proof"]["body"]
-    assert split_term["tag"] == "or_elim"
-    assert split_term["left"]["tag"] == "or_intro_r"
-    assert split_term["right"]["tag"] == "or_intro_l"
+    split_term = conclusion(declaration(bundle)["body"])
+    head, arguments = _spine(split_term)
+    assert head == wire.global_("logic.Or.cases.0.0.0")
+    assert "logic.Or.0.0.right" in _globals(arguments[-3])
+    assert "logic.Or.0.0.left" in _globals(arguments[-2])
 
 
 def test_installed_negation_and_forward_implication_tactics(invocations):
@@ -490,10 +496,10 @@ def test_installed_negation_and_forward_implication_tactics(invocations):
         intro("refute", "p", "q"), contradiction(),
     ])
     assert logos.check(negated).certified
-    body = json.loads(invocations[-1][1])["proof"]["body"]["body"]
-    assert body["tag"] == "not_intro"
-    assert body["proof"]["body"]["tag"] == "not_elim"
-    assert body["proof"]["body"]["negation"]["tag"] == "implies_elim"
+    body = conclusion(declaration(json.loads(invocations[-1][1]))["body"])
+    head, arguments = _spine(body)
+    assert head == wire.var(2)
+    assert arguments == (wire.var(1), wire.var(0))
 
     forward = logos.prove(logos.chain(p >> q, p, q), [
         intro("impl", "p"), have("q", "impl", "p"), assumption(),
@@ -504,27 +510,26 @@ def test_installed_negation_and_forward_implication_tactics(invocations):
         intro("not_both", "p", "q"), contradiction(),
     ])
     assert logos.check(explosive).certified
-    body = json.loads(invocations[-1][1])["proof"]["body"]["body"]["body"]
-    assert body["tag"] == "ex_falso"
-    assert body["proof"]["premise"]["tag"] == "and_intro"
+    body = conclusion(declaration(json.loads(invocations[-1][1]))["body"])
+    assert {"logic.False.elim.0", "logic.And.0.0.intro"} <= _globals(body)
 
     absurd = logos.prove(logos.lit(False) >> p, [intro("absurd"), contradiction()])
     assert logos.check(absurd).certified
 
 
-@pytest.mark.parametrize("mistake,diagnostic", [
-    ("leak", "out-of-scope hypothesis"),
-    ("missing-case", "out-of-scope hypothesis"),
-    ("case-mismatch", "case branches prove different conclusions"),
-    ("case-source", "or_elim requires a disjunction"),
-    ("not-intro", "not_intro requires an implication to falsehood"),
-    ("not-elim", "negation operand does not match premise"),
-    ("ex-falso", "ex_falso requires a proof of falsehood"),
-    ("missing-falsehood", "out-of-scope hypothesis"),
-    ("implication", "implication antecedent does not match premise"),
-    ("or-sort", "has sort int, expected prop"),
+@pytest.mark.parametrize("mistake,diagnostic,native", [
+    ("leak", "out-of-scope reference", False),
+    ("missing-case", "out-of-scope reference", False),
+    ("case-mismatch", "type mismatch", True),
+    ("case-source", "expected Or evidence", False),
+    ("not-intro", "type mismatch", True),
+    ("not-elim", "type mismatch", True),
+    ("ex-falso", "different logical constructors", False),
+    ("missing-falsehood", "out-of-scope reference", False),
+    ("implication", "type mismatch", True),
+    ("or-sort", "expected a proposition", False),
 ])
-def test_installed_checker_rejects_bogus_logic_evidence(mistake, diagnostic, invocations):
+def test_installed_checker_rejects_bogus_logic_evidence(mistake, diagnostic, native, invocations):
     p, q = logos.vars("P Q", bool)
     branch = HypRef("branch")
     flip_cases = CaseAnalysis(
@@ -547,8 +552,11 @@ def test_installed_checker_rejects_bogus_logic_evidence(mistake, diagnostic, inv
         logos.check(logos.prove(logos.chain(p | q, p, q, ~p, conclusion), [
             intro("sum", "p", "q", "not_p"), exact(term),
         ]))
-    assert invocations[-1][2].returncode == 1
-    assert not invocations[-1][2].stdout
+    if native:
+        assert invocations[-1][2].returncode == 1
+        assert not invocations[-1][2].stdout
+    else:
+        assert not invocations
 
 
 def test_closed_existential_accepts_convertible_evidence():
@@ -575,25 +583,22 @@ def test_witness_substitution_preserves_outer_variable_under_nested_binders(tmp_
     logos.export_proof(proof, path)
     args = ["logos", "inspect", "--strict"]
     trace = json.loads(subprocess.check_output([*args, "--json", path], text=True))
-    outer, inner = sorted(
-        (step for step in trace["steps"] if step["rule"] == "exists_intro"),
-        key=lambda step: len(step["id"]),
-    )
-    assert outer["binder_sort"] == inner["binder_sort"] == "int"
-    assert outer["substitutions"][0]["left"] == {"tag": "bound", "index": 0}
-    assert inner["substitutions"][0]["left"] == {"tag": "bound", "index": 1}
-    assert len(outer["premises"]) == len(inner["premises"]) == 1
-    assert inner["conclusion_text"].endswith("(inner = inner)")
-    assert outer["premise_conversion"]  # The inner universal was introduced as "inner".
-    markdown = subprocess.check_output([*args, "--markdown", path], text=True)
-    assert r"\forall x \in \mathbb{Z},\quad \exists y \in \mathbb{Z}" in markdown
-    assert r"\forall x_{2} \in \mathbb{Z}" in markdown
-    assert "The witness term is $x + 1$." in markdown
+    theorem = declaration(json.loads(path.read_bytes()))
+    outer_constructor, outer = _spine(theorem["body"]["body"])
+    inner_constructor, inner = _spine(outer[3]["body"])
+    assert outer_constructor == inner_constructor == wire.global_("logic.Exists.0.0.intro")
+    assert outer[0] == inner[0] == wire.global_("Int")
+    assert _spine(outer[2])[1][0] == wire.var(0)
+    assert _spine(inner[2])[1][0] == wire.var(1)
+    assert trace["type"] == theorem["type"] and trace["assumptions"] == []
+    markdown = proof.inspect()
+    assert "# Checked foundation proof" in markdown
+    assert "## Reachable postulates\n\nNone." in markdown
 
 
 @pytest.mark.parametrize(("value", "diagnostic"), [
-    (logos.lit(False), "existential witness has sort prop, expected int"),
-    (logos.lit(2), "proof does not establish the instantiated existential predicate"),
+    (logos.lit(False), "type mismatch"),
+    (logos.lit(2), "type mismatch"),
 ])
 def test_python_rejects_unchecked_witness_evidence(value, diagnostic, invocations):
     from logos.kernel import Refl

@@ -1088,7 +1088,7 @@ class _Search:
                         inner = _apply_law(law, (first, second), [fact.expr], [fact.proof], Not(Eq(first, second)))
                         if structural_eq(Not(Eq(first, second)), goal):
                             return inner
-                        if first == b and second == a:
+                        if structural_eq(first, b) and structural_eq(second, a):
                             return _transport_neq(b, a, inner)
         return None
 

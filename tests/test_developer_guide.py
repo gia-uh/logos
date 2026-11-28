@@ -19,7 +19,8 @@ import pytest
 
 import logos
 from logos import Int, tactics as t
-from logos.domains.intervals import overlaps
+from logos.domains.intervals import common_point_overlaps, interval, overlaps
+from logos.portable import artifact_bytes, statement_declarations
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAPTERS = ROOT / "book" / "chapters"
@@ -99,7 +100,7 @@ def test_the_guide_renders_and_replays_its_certificate(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "Traceback (most recent call last)" not in html
     for marker in (
-        "compose: Rust replay verified and the checked reading includes the note",
+        "compose: Rust replay verified with zero reachable postulates",
         "overlap_self: True",
         "common_point_by_tactic: True",
         "diagnostic: Theorem 'impossible': interval: no linear certificate for a_lo &lt;= b_hi",
@@ -107,33 +108,40 @@ def test_the_guide_renders_and_replays_its_certificate(tmp_path):
         "construction diagnostic: Theorem 'common_point_by_tactic': "
         "linear arithmetic could not derive the goal from these facts",
         "expected goal: b_lo &lt;= a_hi",
-        "From (5) and (17).",
-        "The conclusion follows from (50).",
-        "zero custom axioms: True",
+        "Reachable postulates",
+        "zero reachable postulates: True",
         "certificate: intervals.logos",
     ):
         assert marker in html, marker
     assert html.count('<section class="proof">') == 2
     assert (tmp_path / "intervals.logos").exists()
     checked = subprocess.run(
-        [CHECKER, "check", "--strict", "intervals.logos"],
+        [CHECKER, "check", "--json", "--strict", "intervals.logos"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
     )
     assert checked.returncode == 0, checked.stderr
-    assert "Verified with 0 custom axioms" in checked.stdout
+    judgment = json.loads(checked.stdout)
+    assert judgment["protocol_version"] == 2
+    assert judgment["target"] == "common_point_by_tactic"
+    assert judgment["status"] == "verified" and judgment["assumptions"] == []
     markdown = subprocess.run(
-        [CHECKER, "inspect", "--markdown", "--strict", "intervals.logos"],
+        [sys.executable, "-m", "logos", "inspect", "--strict", "intervals.logos"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert markdown.stdout.startswith("# Checked proof\n")
-    assert "## Conclusion" in markdown.stdout
+    assert markdown.stdout.startswith("# Checked foundation proof\n")
+    assert "## Reachable postulates\n\nNone." in markdown.stdout
 
-    artifact = json.loads((tmp_path / "intervals.logos").read_bytes())
+    statement = common_point_overlaps.statement
+    authored = logos.prove(statement, [t.intro("a_lo", "a_hi", "b_lo", "b_hi", "x", "both"), interval])
+    legacy = artifact_bytes("common_point_by_tactic", statement, statement_declarations(statement),
+                            authored._run_proof(statement))
+    assert logos.portable.verify_artifact(legacy, strict=True).artifact == (tmp_path / "intervals.logos").read_bytes()
+    artifact = json.loads(legacy)
     proof = artifact["proof"]
     while proof["tag"] in {"forall_intro", "implies_intro"}:
         proof = proof["body"]
@@ -153,13 +161,13 @@ def test_the_guide_renders_and_replays_its_certificate(tmp_path):
     forged = tmp_path / "forged.logos"
     forged.write_text(json.dumps(artifact), encoding="utf-8")
     rejected = subprocess.run(
-        [CHECKER, "check", "--strict", forged],
+        [sys.executable, "-m", "logos", "check", "--strict", forged],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert rejected.returncode != 0
-    assert "linear: the certified combination is not contradictory" in rejected.stderr
+    assert rejected.returncode == 1
+    assert "linear combination" in rejected.stderr
 
 
 def test_instructor_interval_solutions(tmp_path):
@@ -212,9 +220,12 @@ def test_instructor_interval_solutions(tmp_path):
         target = tmp_path / f"{theorem.name}.logos"
         logos.export_proof(theorem, target)
         checked = subprocess.run(
-            [CHECKER, "check", "--strict", target], capture_output=True, text=True, check=True,
+            [CHECKER, "check", "--json", "--strict", target], capture_output=True, text=True, check=True,
         )
-        assert "Verified with 0 custom axioms" in checked.stdout
+        judgment = json.loads(checked.stdout)
+        assert judgment["protocol_version"] == 2
+        assert judgment["target"] == theorem.name
+        assert judgment["status"] == "verified" and judgment["assumptions"] == []
 
 
 def test_instructor_interval_counterexamples():
