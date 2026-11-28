@@ -838,3 +838,51 @@ def test_compact_signed_integer_equality_is_constructively_decidable(tmp_path):
         ["Int.eqDecidable"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_finite_quotient_cover_decides_the_original_signed_existential(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _finite_cover_divisibility_declarations
+    from logos.foundation_v2.arithmetic_least import _bounded_divisibility_declarations, _bounded_least_declarations
+
+    logic = _logic_fixture()
+    for declaration in logic:
+        if declaration["id"] in {"logic.Exists.0.0", "logic.And.0.0"}:
+            declaration["eliminators"] = [{"id": f"{declaration['id']}.elim.0", "sort": 0}]
+    declarations = _required_declarations(
+        logic + _arithmetic_declarations() + _order_declarations()
+        + _bounded_least_declarations() + _bounded_divisibility_declarations()
+        + _finite_cover_divisibility_declarations(), ["Int.existsDecidableWithFiniteCover"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_positive_dividend_excludes_negative_quotient(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _positive_quotient_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _positive_quotient_declarations(), ["Int.noNegativeQuotientOfPositive"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_excluding_negative_witnesses_gives_an_exact_natural_numeral(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _positive_quotient_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _positive_quotient_declarations(),
+        ["Int.naturalNumeralWhenNegativesExcluded"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_above_one_implies_exact_positive_compact_representation(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _positive_quotient_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _positive_quotient_declarations(), ["Int.aboveOneHasPositiveMagnitude"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
