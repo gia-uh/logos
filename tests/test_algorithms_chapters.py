@@ -239,6 +239,7 @@ for operation in operations:
         ("12-binary-search.md", "examples/declarative_calls.py"),
         ("13-production-contract.md", "examples/punycode_adapt.py"),
         ("13-production-contract.md", "examples/halving_total.py"),
+        ("13c-reachability.md", "examples/graph_reachability.py"),
     ],
 )
 def test_book_examples_are_the_generated_modules(name, path):

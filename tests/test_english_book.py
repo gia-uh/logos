@@ -46,6 +46,7 @@ ORDER = [
     "13-production-contract.md",
     "13a-two-client-lock.md",
     "13b-bounded-response.md",
+    "13c-reachability.md",
     "14-developer-guide.md",
     "15-api-reference.md",
 ]
@@ -120,6 +121,16 @@ EXPECTED = {
         "all-prefixes: strict proof verified", "complete-trace: strict proof verified",
         "Recorded missing acknowledgement verified", "Universal claim fails on the waiting branch",
         "Boundary predictions verified: (False, True, False)",
+    ],
+    "13c-reachability.md": [
+        "goal path: start",
+        "island separator:",
+        "reachable verified:",
+        "unreachable verified:",
+        "path_order_lemma: True",
+        "old separator rejected:",
+        "closure failure:",
+        "ranked edges increase: True",
     ],
     "14-developer-guide.md": [
         "overlap_self: True",

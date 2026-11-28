@@ -200,15 +200,15 @@
     },
     {
       "from": "a-finite-graph-you-can-audit.html",
-      "to": "binary-search-all-the-way-down.html",
+      "to": "what-can-you-reach.html",
       "anchors": {
-        "before-you-start": "who-has-to-prove-that-the-list-is-nonempty",
-        "the-graph-is-a-finite-table": "what-will-justify-returning-1",
-        "the-order-is-an-invariant": "work-backwards-from-the-empty-interval",
-        "consequences-of-the-invariant": "what-happens-to-the-argument-when-we-find-the-target",
-        "the-invariant-composes-along-a-path": "what-happens-to-the-argument-when-we-find-the-target",
-        "when-a-step-fails": "tell-a-broken-algorithm-from-a-broken-argument",
-        "exit-exercise": "tell-a-broken-algorithm-from-a-broken-argument"
+        "before-you-start": "choose-the-two-witnesses-before-the-code",
+        "the-graph-is-a-finite-table": "the-graph-is-an-explicit-table",
+        "the-order-is-an-invariant": "the-order-invariant-checked-once",
+        "consequences-of-the-invariant": "an-unreachable-answer-is-a-closed-set",
+        "the-invariant-composes-along-a-path": "the-order-invariant-checked-once",
+        "when-a-step-fails": "when-a-step-fails",
+        "exit-exercise": "exit-exercise"
       }
     },
     {
