@@ -694,8 +694,10 @@ def _foundation_judgment(executable, contract, artifact, data, *, strict=False, 
     return response
 
 
-def _foundation_bytes(artifact):
-    data = _decode_artifact(artifact)
+_PROGRAM_RECEIPT_FORMAT = "logos-program-receipt-v2"
+
+
+def _foundation_bytes(artifact, data):
     if data.get("format") == FORMAT:
         artifact = import_artifact(artifact)
         data = _decode_artifact(artifact)
@@ -706,7 +708,12 @@ def _foundation_bytes(artifact):
 
 def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
     """Check native v2 bytes, elaborating legacy evidence when necessary."""
-    artifact, data = _foundation_bytes(artifact)
+    data = _decode_artifact(artifact)
+    if data.get("format") == _PROGRAM_RECEIPT_FORMAT:
+        from logos.foundation_v2.receipts_program import _verify_program_receipt
+
+        return _verify_program_receipt(artifact)
+    artifact, data = _foundation_bytes(artifact, data)
     executable = _checker_executable()
     _foundation_judgment(executable, _checker_capabilities(executable), artifact, data, strict=strict)
     return ProofReceipt(artifact, sha256(artifact).hexdigest())
@@ -714,7 +721,12 @@ def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
 
 def inspect_artifact(artifact: bytes) -> str:
     """Recheck and render the native judgment, checked type and dependencies."""
-    artifact, data = _foundation_bytes(artifact)
+    data = _decode_artifact(artifact)
+    if data.get("format") == _PROGRAM_RECEIPT_FORMAT:
+        from logos.foundation_v2.receipts_program import _inspect_program_receipt
+
+        return _inspect_program_receipt(artifact)
+    artifact, data = _foundation_bytes(artifact, data)
     executable = _checker_executable()
     judgment = _foundation_judgment(executable, _checker_capabilities(executable),
                                     artifact, data, operation="inspect")

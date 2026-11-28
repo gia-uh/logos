@@ -218,3 +218,23 @@ def test_public_cli_imports_and_exports_v2(tmp_path):
     for path in (source, destination):
         result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True)
         assert result.returncode == 3
+
+
+def test_public_program_receipt_replays_through_generic_entry_points(tmp_path):
+    import subprocess
+    import sys
+
+    pytest.importorskip("logos.foundation_v2.receipts_program")
+    from book.examples.declarative_calls import first
+
+    assert logos.check(first, strict=True) is first
+    path = tmp_path / "first.logos"
+    receipt = logos.export_proof(first, path)
+    assert verify_artifact(path.read_bytes(), strict=True) == receipt
+    assert first.verify(path) == receipt
+    assert "does not revalidate live source" in logos.portable.inspect_artifact(path.read_bytes())
+    cli = [sys.executable, "-m", "logos"]
+    result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True, check=True)
+    assert b"live source was not revalidated" in result.stdout
+    result = subprocess.run([*cli, "inspect", str(path)], capture_output=True, check=True)
+    assert b"Each theorem was checked by the native foundation checker" in result.stdout

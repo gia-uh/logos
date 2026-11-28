@@ -304,7 +304,7 @@ def check(thm, *, format=FOUNDATION_FORMAT, strict=False, translator_factory=Non
     """Run the tactics and certify their actual evidence with the Rust checker."""
     declaration = getattr(thm, "__logos_function__", None)
     if declaration is not None:
-        if format != FOUNDATION_FORMAT or strict or translator_factory is not None:
+        if format != FOUNDATION_FORMAT or translator_factory is not None:
             raise LogosProofError("select program proof checking through its domain provider")
         return declaration.check()
     if not isinstance(thm, _Proof):
