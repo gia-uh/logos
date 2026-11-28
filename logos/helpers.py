@@ -190,13 +190,19 @@ def try_unify(pattern: Expr, target: Expr, flex_vars: set) -> "dict | None":
                 return None
             subs = []
             for fname in cls.__dataclass_fields__:
-                pf = getattr(pattern, fname)
-                tf = getattr(target, fname)
-                if isinstance(pf, Expr):
-                    subs.append(try_unify(pf, tf, flex_vars))
-                elif pf != tf:
-                    return None
+                subs.append(_unify_field(getattr(pattern, fname), getattr(target, fname), flex_vars))
             return _merge_subs(subs)
+
+
+def _unify_field(pattern, target, flex_vars):
+    """Unify one dataclass field, descending into tuples of expressions."""
+    if isinstance(pattern, Expr):
+        return try_unify(pattern, target, flex_vars)
+    if isinstance(pattern, (tuple, list)):
+        if not isinstance(target, (tuple, list)) or len(pattern) != len(target):
+            return None
+        return _merge_subs([_unify_field(a, b, flex_vars) for a, b in zip(pattern, target)])
+    return {} if pattern == target else None
 
 
 def _merge_subs(subs: list) -> "dict | None":
