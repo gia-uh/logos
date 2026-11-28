@@ -92,4 +92,33 @@ def _addition_declarations():
         *[_join_succ(d) for d in range(8)],
         *[_add_low_succ(d) for d in range(8)],
         _add_one_left(),
+        _nonnegative_add_zero_left(),
     ]
+
+
+def _nonnegative_add_zero_left():
+    from .arithmetic import _INT
+    from .arithmetic_compact import _int_literal
+
+    zero = _int_literal(0)
+
+    def result(m):
+        return _app("Int.nonneg", m)
+
+    def claim(m):
+        return _eq(_INT, _app("Int.add", zero, result(m)), result(m))
+
+    def positive(p):
+        return _positive_induct(
+            lambda n: claim(_positive(n)),
+            [_refl(_INT, _int_literal(d)) for d in range(1, 8)],
+            lambda low, high, _: _refl(_INT, result(_positive(_app("Positive.more", low, high)))),
+            p,
+        )
+
+    return _theorem(
+        "Int.addZeroLeftNonnegative", _pi(_MAGNITUDE, claim),
+        _lambda(_MAGNITUDE, lambda m: _app(
+            "Magnitude.rec0", _lambda(_MAGNITUDE, claim), _refl(_INT, zero), _lambda(_POSITIVE, positive), m,
+        )),
+    )

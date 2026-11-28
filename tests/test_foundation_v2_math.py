@@ -768,3 +768,22 @@ def test_structural_signed_numerals_order_both_signs(tmp_path):
         _replay(
             tmp_path, declarations, _theorem("Test.numeralLt", _signed_lt(b, a), _app("Order.tt")), expected_exit=1,
         )
+
+
+def test_zero_is_a_left_identity_on_nonnegative_compact_integers(tmp_path):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), ["Int.addZeroLeftNonnegative"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_factored_signed_addition_agrees_with_original_sign_recursion(tmp_path):
+    from logos.foundation_v2.arithmetic_fold import _signed_addition_equivalence
+
+    target = _signed_addition_equivalence()
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + [target], [target["id"]],
+    )
+    _replay(tmp_path, declarations[:-1], target)

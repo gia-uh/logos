@@ -349,23 +349,65 @@ def _difference(a, b):
     )
 
 
-def _add_int_general(a, b):
-    return _int_cases(
-        _INT,
-        lambda x: _int_cases(
-            _INT,
-            lambda y: _app("Int.nonneg", _app("Magnitude.add", x, y)),
-            lambda y: _app("Int.pred", _app("Int.difference", x, y)),
-            b,
-        ),
-        lambda x: _int_cases(
-            _INT,
-            lambda y: _app("Int.pred", _app("Int.difference", y, x)),
-            lambda y: _app("Int.negSucc", _app("Magnitude.succ", _app("Magnitude.add", x, y))),
-            b,
-        ),
+_ADD_SIGNS = _global("Int.addSigns")
+_ADD_BOTH_NONNEGATIVE = _global("Int.addSigns.nonnegNonneg")
+_ADD_NONNEGATIVE_NEGATIVE = _global("Int.addSigns.nonnegNeg")
+_ADD_NEGATIVE_NONNEGATIVE = _global("Int.addSigns.negNonneg")
+_ADD_BOTH_NEGATIVE = _global("Int.addSigns.negNeg")
+
+
+def _int_payload(i):
+    return _int_cases(_MAGNITUDE, lambda m: m, lambda m: m, i)
+
+
+def _addition_signs(a, b):
+    select_right = _arrow(_INT, _ADD_SIGNS)
+
+    def first_sign(positive, negative):
+        return _lambda(_INT, lambda right: _int_cases(
+            _ADD_SIGNS, lambda _: positive, lambda _: negative, right,
+        ))
+
+    return _app(_int_cases(
+        select_right,
+        lambda _: first_sign(_ADD_BOTH_NONNEGATIVE, _ADD_NONNEGATIVE_NEGATIVE),
+        lambda _: first_sign(_ADD_NEGATIVE_NONNEGATIVE, _ADD_BOTH_NEGATIVE),
         a,
+    ), b)
+
+
+def _add_int_general_template(add, difference, a, b):
+    strategy = _arrow(_MAGNITUDE, _arrow(_INT, _INT))
+    output = _app(
+        "Int.addSigns.rec0", _lambda(_ADD_SIGNS, lambda _: strategy),
+        _lambda(_MAGNITUDE, lambda total: _lambda(_INT, lambda _: _app("Int.nonneg", total))),
+        _lambda(_MAGNITUDE, lambda _: _global("Int.pred")),
+        _lambda(_MAGNITUDE, lambda _: _global("Int.pred")),
+        _lambda(_MAGNITUDE, lambda total: _lambda(
+            _INT, lambda _: _app("Int.negSucc", _app("Magnitude.succ", total)),
+        )),
+        _app("Int.additionSigns", a, b),
     )
+
+    select = _arrow(_MAGNITUDE, _arrow(_MAGNITUDE, _MAGNITUDE))
+    first = _int_cases(
+        select, lambda _: _lambda(_MAGNITUDE, lambda x: _lambda(_MAGNITUDE, lambda _: x)),
+        lambda _: _lambda(_MAGNITUDE, lambda _: _lambda(_MAGNITUDE, lambda y: y)), a,
+    )
+    left = _app("Int.rawMagnitude", a)
+    right = _app("Int.rawMagnitude", b)
+    return _app(
+        output, _app(add, left, right),
+        _app(difference, _app(first, left, right), _app(first, right, left)),
+    )
+
+
+_MAGNITUDE_SUM = _arrow(_MAGNITUDE, _arrow(_MAGNITUDE, _MAGNITUDE))
+_MAGNITUDE_DIFFERENCE = _arrow(_MAGNITUDE, _arrow(_MAGNITUDE, _INT))
+
+
+def _add_int_general(a, b):
+    return _app("Int.addGeneralByStrategy", _global("Magnitude.add"), _global("Int.difference"), a, b)
 
 
 _ADD_KIND = _global("Int.addCase")
@@ -445,6 +487,16 @@ def _compact_add_declarations():
         _curried_definition("Int.subtractLow", (_DIGIT, _DIGIT, _INT), _INT, _subtract_low),
         _curried_definition("Positive.difference", (_POSITIVE, _MAGNITUDE), _INT, _difference_positive),
         _curried_definition("Int.difference", (_MAGNITUDE, _MAGNITUDE), _INT, _difference),
+        _inductive("Int.addSigns", [
+            ("Int.addSigns.nonnegNonneg", (), ()), ("Int.addSigns.nonnegNeg", (), ()),
+            ("Int.addSigns.negNonneg", (), ()), ("Int.addSigns.negNeg", (), ()),
+        ]),
+        _curried_definition("Int.rawMagnitude", (_INT,), _MAGNITUDE, _int_payload),
+        _curried_definition("Int.additionSigns", (_INT, _INT), _ADD_SIGNS, _addition_signs),
+        _curried_definition(
+            "Int.addGeneralByStrategy", (_MAGNITUDE_SUM, _MAGNITUDE_DIFFERENCE, _INT, _INT),
+            _INT, _add_int_general_template,
+        ),
         _curried_definition("Int.addGeneral", (_INT, _INT), _INT, _add_int_general),
         _inductive("Int.addCase", [
             ("Int.addZero", (), ()), ("Int.addOne", (), ()), ("Int.addOther", (), ()),
