@@ -709,8 +709,6 @@ def _foundation_bytes(artifact, data):
 
 
 def _verify_legacy_program(artifact, source):
-    from tempfile import TemporaryDirectory
-
     if getattr(source, "__logos_function__", None) is None or getattr(source, "__name__", None) != "first_or_zero":
         raise LogosProofError("no checked legacy program importer for this source function")
     try:
@@ -720,11 +718,8 @@ def _verify_legacy_program(artifact, source):
             raise
         raise LogosProofError("checked legacy program import provider is unavailable") from error
     try:
-        with TemporaryDirectory(prefix="logos-legacy-program-") as scratch:
-            archive = Path(scratch) / "archive.logos"
-            archive.write_bytes(artifact)
-            checked = _replay_first_or_zero(source, archive, checker=Path(_checker_executable()),
-                                            cwd=Path.cwd())
+        checked = _replay_first_or_zero(source, artifact, checker=Path(_checker_executable()),
+                                        cwd=Path.cwd())
     except (OSError, TypeError, ValueError) as error:
         raise LogosProofError(f"could not replay source-bound legacy program: {error}") from error
     return ProofReceipt(checked.artifact, checked.artifact_sha256)
@@ -779,7 +774,7 @@ def inspect_artifact(artifact: bytes, *, source=None) -> str:
 
 def _verify_closed_claim(artifact, legacy_claim, *, invalid, mismatch, assumptions):
     from logos.foundation_v2.legacy_math import _legacy_translator
-    from logos.foundation_v2.translate import Scope
+    from logos.foundation_v2.translate import Scope, _globals
 
     try:
         data = _decode_artifact(artifact)
@@ -807,10 +802,12 @@ def _verify_closed_claim(artifact, legacy_claim, *, invalid, mismatch, assumptio
     if (not isinstance(target, str) or declarations.get(target, {}).get("type") != claim
             or data.get("program_ref") is not None):
         raise LogosProofError(mismatch)
+    referenced = _globals((claim, list(translator.declarations.values())))
     for name, expected in translator.declarations.items():
         actual = declarations.get(name, {})
         if "eliminators" in expected and isinstance(actual.get("eliminators"), list):
-            if all(item in actual["eliminators"] for item in expected["eliminators"]):
+            expected_used = [item for item in expected["eliminators"] if item["id"] in referenced]
+            if all(item in actual["eliminators"] for item in expected_used):
                 actual = {**actual, "eliminators": expected["eliminators"]}
         if actual != expected:
             raise LogosProofError(mismatch)

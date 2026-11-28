@@ -7,7 +7,7 @@ import re
 from . import wire as w
 from .legacy_functions import _bind_functions, _call
 from .legacy_pairs import _pair_sort, _pair_value
-from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm, _decimal, _spine
+from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm, _decimal, _globals, _spine
 
 
 _OPERATIONS = {
@@ -69,18 +69,6 @@ def _recursor_equation(translator, node, scope):
     return provider._equation(translator, node, scope)
 
 
-def _logic_references(value):
-    if isinstance(value, dict):
-        if value.get("tag") == "global" and value["id"].startswith("logic."):
-            yield value["id"]
-        else:
-            for child in value.values():
-                yield from _logic_references(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from _logic_references(child)
-
-
 def _prepare_logic(translator, reference):
     _, name, *parts = reference.split(".")
     widths = {"False": 0, "True": 0, "Eq": 1, "And": 2, "Or": 2, "Exists": 2,
@@ -126,7 +114,7 @@ def require(translator, name):
         members.update(member["id"] for member in declaration.get("eliminators", ()))
     if name not in members:
         raise TranslationError(f"no checked native declaration for {name!r}")
-    shared = set(_logic_references(declarations)) - members
+    shared = {name for name in _globals(declarations) - members if name.startswith("logic.")}
     for reference in sorted(shared):
         _prepare_logic(translator, reference)
     for declaration in declarations:
@@ -281,7 +269,7 @@ def _linear(translator, node, scope):
     goal = node["conclusion"]
     coefficients = node["terms"]
     if not coefficients:
-        raise TranslationError("no checked native linear combination without premises")
+        return _ground_order(translator, goal, scope)
     for term in coefficients:
         coefficient = term["coefficient"]
         if len(coefficient) > 2000:
@@ -303,6 +291,10 @@ def _linear(translator, node, scope):
     proof, = premises
     if proof.type == claim:
         return proof
+    head, arguments = _spine(translator._unfold_function_type(proof.type))
+    if (goal["tag"] == "le" and head == w.global_("Int.lt")
+            and arguments == _spine(claim)[1]):
+        return Proof(w.app(require(translator, "lt_to_le"), *arguments, proof.term), claim, level)
     if goal["tag"] == "lt":
         left, right = goal["left"], goal["right"]
         successor = {"tag": "add", "left": left, "right": {"tag": "int", "value": "1"}}
@@ -316,6 +308,23 @@ def _linear(translator, node, scope):
             return _linear_step(translator, goal, scope, coefficients[0]["binder"],
                                 {**goal, "right": arg}, "zero_le_add_one", arg)
     raise TranslationError("no checked native linear combination for this judgment")
+
+
+def _ground_order(translator, goal, scope):
+    tag = goal["tag"]
+    if tag not in {"le", "lt"}:
+        raise TranslationError("no checked native linear combination without premises")
+    left, right = goal["left"], goal["right"]
+    claim, level = translator.formula(goal, scope)
+    if tag == "le" and left == right:
+        value = translator.term(left, scope).term
+        return Proof(w.app(require(translator, "le_refl"), value), claim, level)
+    if left["tag"] != "int" or right["tag"] != "int":
+        raise TranslationError("no checked native linear combination without premises")
+    a, b = _decimal(left["value"]), _decimal(right["value"])
+    if not (a < b or (tag == "le" and a == b)):
+        raise TranslationError("linear literal comparison is false")
+    return Proof(require(translator, "Order.tt"), claim, level)
 
 
 def _comparison(translator, term):

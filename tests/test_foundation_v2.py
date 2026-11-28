@@ -549,3 +549,30 @@ def test_source_bound_legacy_archive_is_checked_from_cli_and_python(tmp_path):
                             input=raw, capture_output=True)
     assert result.returncode == 1
     assert b"source differs" in result.stderr
+
+
+def test_linear_literal_comparisons_check_without_inventing_premises():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    left, right = (node("int", value=value) for value in ("-2", "1"))
+    goal = node("lt", left=left, right=right)
+    verify_artifact(bundle(goal, node("linear", conclusion=goal, terms=[])), strict=True)
+    false = node("lt", left=right, right=left)
+    with pytest.raises(LogosProofError, match="linear literal comparison is false"):
+        verify_artifact(bundle(false, node("linear", conclusion=false, terms=[])), strict=True)
+
+
+def test_unused_generated_eliminators_are_omitted_from_native_evidence():
+    from logos.foundation_v2.translate import LegacyTranslator
+
+    false = node("false")
+    goal = node("implies", left=false, right=false)
+    proof = node("implies_intro", premise=false, binder="absurd", body=node(
+        "ex_falso", conclusion=false, proof=node("hyp_ref", binder="absurd"),
+    ))
+    translator = LegacyTranslator()
+    translator.logic.eliminate(translator.logic.false(), 1)
+    artifact = import_artifact(bundle(goal, proof), translator=translator)
+    receipt = verify_artifact(artifact, strict=True)
+    declaration = next(item for item in json.loads(receipt.artifact)["declarations"]
+                       if item["id"] == "logic.False")
+    assert declaration["eliminators"] == [{"id": "logic.False.elim.0", "sort": 0}]

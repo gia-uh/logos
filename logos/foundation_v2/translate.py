@@ -93,18 +93,22 @@ def _spine(term):
     return term, tuple(reversed(arguments))
 
 
-def _globals(term):
-    if term is None:
-        return set()
-    match term["tag"]:
-        case "global":
-            return {term["id"]}
-        case "pi" | "lambda":
-            return _globals(term["domain"]) | _globals(term["body"])
-        case "app":
-            return _globals(term["function"]) | _globals(term["argument"])
-        case _:
-            return set()
+def _globals(value):
+    names = set()
+
+    def visit(node):
+        if isinstance(node, dict):
+            if node.get("tag") == "global":
+                names.add(node["id"])
+            else:
+                for child in node.values():
+                    visit(child)
+        elif isinstance(node, (tuple, list)):
+            for child in node:
+                visit(child)
+
+    visit(value)
+    return names
 
 
 def _abstract(term, names, depth=0):
@@ -616,7 +620,15 @@ class LegacyTranslator:
             while target in occupied:
                 target += "."
         self._checked_theorem(target, bundle["proof"], self.formula(bundle["target"], self._scope))
-        return w.encode(list(self.declarations.values()), target, program_ref=program_ref)
+        declarations = list(self.declarations.values())
+        referenced = _globals(declarations)
+        declarations = [
+            {**item, "eliminators": [entry for entry in item["eliminators"]
+                                     if entry["id"] in referenced]}
+            if item["kind"] == "inductive" else item
+            for item in declarations
+        ]
+        return w.encode(declarations, target, program_ref=program_ref)
 
     def _validate_statements(self, bundle):
         symbols = {entry["id"]: entry["sort"] for entry in bundle["declarations"]}
