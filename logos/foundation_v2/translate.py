@@ -103,6 +103,7 @@ class LegacyTranslator:
         self.proof_schema = {**_PROOF_FIELDS, **(proof_schema or {})}
         self.bundle_handlers = dict(bundle_handlers or {})
         self.declarations = {}
+        self._sort_levels = [(w.universe(0), 1)]
         self.logic = Logic(self.add)
 
     def add(self, declaration):
@@ -116,7 +117,10 @@ class LegacyTranslator:
         if sort == "prop":
             return w.universe(0), 1
         if sort in self.sort_handlers:
-            return self.sort_handlers[sort](self, sort, scope)
+            domain, level = self.sort_handlers[sort](self, sort, scope)
+            if (domain, level) not in self._sort_levels:
+                self._sort_levels.append((domain, level))
+            return domain, level
         raise TranslationError(f"unsupported legacy sort {sort!r}")
 
     def formula(self, node, scope):
@@ -381,8 +385,13 @@ class LegacyTranslator:
             if parts[1] in {"True", "False"}:
                 return 0
             return max(map(int, parts[2:]))
-        # Domain handlers typically use small propositions; under nested
-        # universal products compute the sort from the actual codomain.
+        if head["tag"] == "pi":
+            domain = head["domain"]
+            for type_, level in self._sort_levels:
+                if domain == type_:
+                    return max(level, self._level(head["body"], scope.value(domain, level), upper))
+        # A domain-defined predicate can be opaque to the logical elaborator.
+        # The native checker validates any universe annotation that uses it.
         return upper
 
     def _derive_equality(self, node, scope):
@@ -605,7 +614,8 @@ _TERM_FIELDS = {
 }
 
 _PROOF_FIELDS = {
-    **dict.fromkeys("axiom_ref theorem_ref recursor_base program_ref".split(), "id:s"),
+    **dict.fromkeys("axiom_ref theorem_ref program_ref".split(), "id:s"),
+    "recursor_base": "id:s parameters?:Ts",
     **dict.fromkeys("not_intro and_elim_l and_elim_r symm".split(), "proof:P"),
     **dict.fromkeys("and_intro trans".split(), "left:P right:P"),
     **dict.fromkeys("or_intro_l or_intro_r".split(), "proof:P other:T"),
@@ -616,7 +626,7 @@ _PROOF_FIELDS = {
     "forall_elim": "proof:P term:T", "exists_intro": "goal:T witness:T proof:P",
     "exists_elim": "proof:P name:s binder:s body:P", "eq_subst": "equality:P context:T proof:P",
     "induction": "bound:T name:s predicate:T base:P step:P",
-    "least": "bound:T name:s predicate:T nonempty:P", "recursor_step": "id:s argument:T proof:P",
+    "least": "bound:T name:s predicate:T nonempty:P", "recursor_step": "id:s argument:T proof:P parameters?:Ts",
     "core_law": "id:s args:Ts", "block": "steps:Ps result:n", "step_ref": "index:n",
     "linear": "conclusion:T terms:Ls", "have": "binder:s statement:T proof:P body:P",
     "note": "text:s body:P",
@@ -656,9 +666,13 @@ def _validate(value, kind, term_schema, proof_schema, sorts):
         if not isinstance(tag, str) or tag not in schema:
             raise TranslationError(f"unknown legacy syntax {tag!r}")
         fields = dict(field.split(":") for field in schema[tag].split())
-        _object(value, ("tag", *fields))
+        required = [key for key in fields if not key.endswith("?")]
+        optional = [key[:-1] for key in fields if key.endswith("?")]
+        _object(value, ("tag", *required), optional)
         for key, field_kind in fields.items():
-            _validate(value[key], field_kind, term_schema, proof_schema, sorts)
+            key = key.removesuffix("?")
+            if key in value:
+                _validate(value[key], field_kind, term_schema, proof_schema, sorts)
     elif kind == "s" and not isinstance(value, str):
         raise TranslationError("expected a legacy string")
     elif kind == "S" and (not isinstance(value, str) or value not in sorts):

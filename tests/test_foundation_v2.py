@@ -111,3 +111,30 @@ def test_invalid_declared_but_unselected_lemma_statement_is_rejected():
 def test_duplicate_fields_are_rejected_before_import():
     with pytest.raises(LogosProofError, match="duplicate JSON member"):
         import_artifact(b'{"format":"logos-proof-v1","format":"logos-proof-v1"}')
+
+
+def test_existential_elimination_rejects_an_escaping_witness():
+    from logos.foundation_v2.translate import LegacyTranslator, TypedTerm
+
+    def integer_sort(translator, _sort, _scope):
+        return translator.logic.unit(), 0
+
+    def integer_literal(translator, node_, scope):
+        assert node_["value"] == "0"
+        unit, level = translator.sort("int", scope)
+        return TypedTerm(translator.logic.constructor(unit, "intro"), unit, level)
+
+    domain = dict(sort_handlers={"int": integer_sort}, term_handlers={"int": integer_literal})
+    x = node("bound", index=0)
+    witness = node("int", value="0")
+    exists = node("exists", name="x", sort="int", body=node("eq", left=x, right=x))
+    introduce = node("exists_intro", goal=exists, witness=witness,
+                     proof=node("refl", term=witness))
+    conclude = node("exists_elim", proof=introduce, name="x", binder="witness",
+                    body=node("refl", term=witness))
+    target = node("eq", left=witness, right=witness)
+    verify_artifact(import_artifact(bundle(target, conclude),
+                                    translator=LegacyTranslator(**domain)), strict=True)
+    conclude["body"]["term"] = x
+    with pytest.raises(LogosProofError, match="local escapes"):
+        import_artifact(bundle(target, conclude), translator=LegacyTranslator(**domain))
