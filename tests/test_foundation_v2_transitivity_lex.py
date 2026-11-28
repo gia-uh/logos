@@ -17,6 +17,7 @@ from tests.test_foundation_v2_transitivity import _provider, _replay
 
 _TARGETS = (
     "Order.lexChain",
+    "Order.lexChainLt",
     "Positive.compareMoreMoreChain",
     "Order.bit.compareChain",
     "Order.bitsCompareChain",
@@ -80,6 +81,19 @@ def test_inconsistent_chain_is_rejected_by_the_step(tmp_path):
     """
     declarations = _with_inconsistent_ltLt()
     target = _target("Positive.compareMoreMoreChain")
+    _replay(
+        tmp_path, _required_declarations(declarations, [target["id"]]), target,
+        expected_exit=1, expect="type mismatch",
+    )
+
+def test_wrong_strict_triple_is_rejected(tmp_path):
+    """The strict fragment cannot carry a ``greater`` result into ``eqEq``."""
+    declarations = copy.deepcopy(_declared())
+    chain = {d["id"]: d for d in declarations}["Order.chainLt"]
+    for constructor in chain["constructors"]:
+        if constructor["id"] == "Order.chainLt.eqEq":
+            constructor["indices"][2] = {"tag": "global", "id": "Order.greater"}
+    target = _target("Order.lexChainLt")
     _replay(
         tmp_path, _required_declarations(declarations, [target["id"]]), target,
         expected_exit=1, expect="type mismatch",

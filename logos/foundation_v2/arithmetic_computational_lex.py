@@ -449,6 +449,81 @@ def _digit_chain():
 
 
 
+
+
+_CHAIN_LT_TRIPLES = (
+    ("ltLt", (_LT, _LT, _LT)),
+    ("ltEq", (_LT, _EQ, _LT)),
+    ("eqLt", (_EQ, _LT, _LT)),
+    ("eqEq", (_EQ, _EQ, _EQ)),
+)
+
+_CHAIN_LT_NAME = {
+    (left["id"], middle["id"], right["id"]): f"Order.chainLt.{name}"
+    for name, (left, middle, right) in _CHAIN_LT_TRIPLES
+}
+
+
+def _chain_lt(p, q, r):
+    return _app("Order.chainLt", p, q, r)
+
+
+def _chain_lt_inductive():
+    return _inductive(
+        "Order.chainLt",
+        [(f"Order.chainLt.{name}", (), triple) for name, triple in _CHAIN_LT_TRIPLES],
+        indices=(_CMP, _CMP, _CMP), eliminators=(0,),
+    )
+
+
+def _lex_chain_lt():
+    """chainLt p q r -> chainLt l1 l2 l3 -> chainLt (lex p l1) (lex q l2) (lex r l3).
+
+    The strict-only fragment: four triples instead of the thirteen a total
+    order admits. The two-equal high case passes the low chain through; the
+    two mixed cases read it to recover the free low component.
+    """
+
+    def claim(p, q, r):
+        return _pi(_CMP, lambda l1: _pi(_CMP, lambda l2: _pi(_CMP, lambda l3: _arrow(
+            _chain_lt(l1, l2, l3),
+            _chain_lt(_lex(p, l1), _lex(q, l2), _lex(r, l3)),
+        ))))
+
+    def side(p, q, r, low_1, low_2, low_3, low):
+        if p["id"] != "Order.equal" and q["id"] != "Order.equal":
+            return _app(_CHAIN_LT_NAME[(_LT["id"], _LT["id"], _LT["id"])])
+        if p["id"] == "Order.equal" and q["id"] == "Order.equal":
+            return low
+        if p["id"] == "Order.equal":
+            choice = {"ltLt": "ltLt", "ltEq": "ltLt", "eqLt": "eqLt", "eqEq": "eqLt"}
+        else:
+            choice = {"ltLt": "ltLt", "ltEq": "ltEq", "eqLt": "ltLt", "eqEq": "ltEq"}
+        motive = _lambda(_CMP, lambda a: _lambda(_CMP, lambda b: _lambda(_CMP, lambda c:
+            _lambda(_chain_lt(a, b, c), lambda _: _chain_lt(
+                _lex(p, a), _lex(q, b), _lex(r, c))))))
+        methods = [_app("Order.chainLt." + choice[name]) for name, _ in _CHAIN_LT_TRIPLES]
+        return _app("Order.chainLt.rec0", motive, *methods, low_1, low_2, low_3, low)
+
+    def high_method(p, q, r):
+        return _lambda(_CMP, lambda l1: _lambda(_CMP, lambda l2: _lambda(_CMP, lambda l3:
+            _lambda(_chain_lt(l1, l2, l3), lambda low: side(p, q, r, l1, l2, l3, low)))))
+
+    def proof(p, q, r, high):
+        motive = _lambda(_CMP, lambda pp: _lambda(_CMP, lambda qq: _lambda(_CMP, lambda rr:
+            _lambda(_chain_lt(pp, qq, rr), lambda _: claim(pp, qq, rr)))))
+        methods = [high_method(p, q, r) for _, (p, q, r) in _CHAIN_LT_TRIPLES]
+        return _app("Order.chainLt.rec0", motive, *methods, p, q, r, high)
+
+    return _theorem(
+        "Order.lexChainLt",
+        _pi(_CMP, lambda p: _pi(_CMP, lambda q: _pi(_CMP, lambda r: _arrow(
+            _chain_lt(p, q, r), claim(p, q, r))))),
+        _lambda(_CMP, lambda p: _lambda(_CMP, lambda q: _lambda(_CMP, lambda r:
+            _lambda(_chain_lt(p, q, r), lambda high: proof(p, q, r, high))))),
+    )
+
+
 def _positive_step_equation():
     """The one-step comparison equation, with the second argument generic."""
 
@@ -683,6 +758,8 @@ def _declarations():
     return [
         _chain_inductive(),
         _lex_chain(),
+        _chain_lt_inductive(),
+        _lex_chain_lt(),
         _more_more_chain(),
         _bit_inductive(),
         _bit_compare_definition(),
