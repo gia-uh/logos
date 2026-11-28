@@ -195,6 +195,7 @@ def _positive_quotient_declarations():
         _nonpositive_discriminator(), _negated_magnitude_is_not_positive(),
         _positive_distinct_from_nonpositive(), _exclude_negative_quotient(),
         _numeral_when_negatives_excluded(),
+        _above_one_representation(),
     ]
 
 
@@ -255,4 +256,43 @@ def _numeral_when_negatives_excluded():
         "Int.naturalNumeralWhenNegativesExcluded",
         _pi(_PREDICATE, lambda p: _arrow(rejected(p), _pi(_INT, lambda q: claim(p, q)))),
         _lambda(_PREDICATE, lambda p: _lambda(rejected(p), lambda reject: _lambda(_INT, lambda q: prove(p, reject, q)))),
+    )
+
+
+def _above_one_representation():
+    from .arithmetic_compact import _MAGNITUDE, _POSITIVE, _int_literal, _positive
+    from .arithmetic_induction import _eq, _refl
+    from .arithmetic_order import _EMPTY, _absurd, _int_lt
+
+    one = _int_literal(1)
+
+    def signed(p):
+        return _app("Int.nonneg", _positive(p))
+
+    def represented(i):
+        return _app(_EXISTS, _POSITIVE, _lambda(_POSITIVE, lambda p: _eq(_INT, signed(p), i)))
+
+    def claim(i):
+        return _arrow(_int_lt(one, i), represented(i))
+
+    def positive(m):
+        return _app(
+            "Magnitude.rec0", _lambda(_MAGNITUDE, lambda n: claim(_app("Int.nonneg", n))),
+            _lambda(_EMPTY, lambda bad: _absurd(represented(_int_literal(0)), bad)),
+            _lambda(_POSITIVE, lambda p: _lambda(_int_lt(one, signed(p)), lambda _: _app(
+                f"{_EXISTS}.intro", _POSITIVE, _lambda(_POSITIVE, lambda q: _eq(_INT, signed(q), signed(p))),
+                p, _refl(_INT, signed(p)),
+            ))),
+            m,
+        )
+
+    return _theorem(
+        "Int.aboveOneHasPositiveMagnitude", _pi(_INT, claim),
+        _lambda(_INT, lambda i: _app(
+            "Int.rec0", _lambda(_INT, claim), _lambda(_MAGNITUDE, positive),
+            _lambda(_MAGNITUDE, lambda m: _lambda(_EMPTY, lambda bad: _absurd(
+                represented(_app("Int.negSucc", m)), bad,
+            ))),
+            i,
+        )),
     )

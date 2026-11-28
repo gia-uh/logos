@@ -876,3 +876,13 @@ def test_excluding_negative_witnesses_gives_an_exact_natural_numeral(tmp_path):
         ["Int.naturalNumeralWhenNegativesExcluded"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_above_one_implies_exact_positive_compact_representation(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _positive_quotient_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _positive_quotient_declarations(), ["Int.aboveOneHasPositiveMagnitude"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
