@@ -1017,3 +1017,53 @@ Require strict evidence for this table and this proposed invariant.
 `replay_violation(start: State, steps: Iterable[tuple[str, State]]) -> State` on `FiniteTransitionSystem`.
 
 Require a legal named run from an initial state to an unsafe state.
+
+## Finite-trace temporal logic
+
+[Checked request and acknowledgement protocol](will-the-request-be-acknowledged.html).
+
+### logos.domains.temporal.Formula
+
+Import with `from logos.domains.temporal import Formula`.
+
+Construct an AP or a Boolean or temporal formula from its operator and operands.
+
+### logos.domains.temporal.Trace
+
+Import with `from logos.domains.temporal import Trace`.
+
+An initial state followed by zero or more named transitions and targets.
+
+### logos.domains.temporal.TemporalCounterexample
+
+Import with `from logos.domains.temporal import TemporalCounterexample`.
+
+`TemporalCounterexample(trace: Trace)`
+
+A legal prefix whose formula is false under a proposed universal claim.
+
+### logos.domains.temporal.TemporalModel
+
+Import with `from logos.domains.temporal import TemporalModel`.
+
+`TemporalModel(system: FiniteTransitionSystem, atoms: Mapping[str, Iterable[State]])`
+
+Pair a transition system with true-state sets for each atomic proposition.
+
+### TemporalModel.evaluate
+
+`evaluate(formula: Formula, trace: Trace) -> bool` on `TemporalModel`.
+
+Evaluate at the first position of a nonempty legal trace.
+
+### TemporalModel.export_claim
+
+`export_claim(formula: Formula, bound: int, path: str | Path, *, trace: Trace | None=None, expect: bool=True, timeout: float | None=None) -> ProofReceipt` on `TemporalModel`.
+
+Prove and write an exact claim only after strict Rust verification.
+
+### TemporalModel.verify_claim
+
+`verify_claim(formula: Formula, bound: int, path: str | Path, *, trace: Trace | None=None, expect: bool=True, timeout: float | None=None) -> ProofReceipt` on `TemporalModel`.
+
+Rebuild the exact target from the declaration and strictly replay its proof.
