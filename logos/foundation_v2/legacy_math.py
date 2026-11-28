@@ -485,12 +485,13 @@ def _ground_order(translator, goal, scope):
     if tag == "le" and left == right:
         value = translator.term(left, scope).term
         return Proof(w.app(require(translator, "le_refl"), value), claim, level)
-    if left["tag"] != "int" or right["tag"] != "int":
+    a, b = _affine_constant(left), _affine_constant(right)
+    if a is None or b is None:
         raise TranslationError("no checked native linear combination without premises")
-    a, b = _decimal(left["value"]), _decimal(right["value"])
     if not (a < b or (tag == "le" and a == b)):
         raise TranslationError("linear literal comparison is false")
-    term = _literal_order_proof(translator, *_spine(claim)[1], tag == "lt")
+    normalized = _normalize_linear_constants(goal, claim)
+    term = _literal_order_proof(translator, *_spine(normalized)[1], tag == "lt")
     if term is None:
         raise TranslationError("no checked native linear combination without premises")
     return Proof(term, claim, level)
