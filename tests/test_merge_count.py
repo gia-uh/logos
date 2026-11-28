@@ -7,7 +7,10 @@ import pytest
 from logos._merge_count import _merge_count_lemmas
 
 
-NAMES = ("weight_zero", "weight_one", "cross_row_count", "cross_row_zero")
+NAMES = (
+    "weight_zero", "weight_one", "cross_row_count", "cross_row_zero",
+    "rowmajor_tail_zero", "merge_exit_count",
+)
 
 
 @pytest.mark.skipif(shutil.which("logos") is None, reason="install the Rust checker")
