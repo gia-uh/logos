@@ -427,3 +427,29 @@ def test_signed_zero_bound_induction_matches_legacy_shape(tmp_path):
     assert target["id"] == "Int.inductFromZero"
     assert target["type"] == _pi(_arrow(_INT, _universe()), claim)
     _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("law", ["not_lt_zero_le", "zero_le_not_lt", "zero_le_add_one"])
+def test_neutral_zero_bound_laws(tmp_path, law):
+    from logos.foundation_v2.arithmetic import _arrow, _global, _pi
+    from logos.foundation_v2.arithmetic_order_dual import _zero_order_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _integer_declarations() + _order_declarations() + _zero_order_declarations(),
+        [law],
+    )
+    target = declarations[-1]
+    zero = _compact_int(0)
+
+    def claim(a):
+        not_lt = _arrow(_app("Int.lt", a, zero), _global("logic.False"))
+        nonnegative = _app("Int.le", zero, a)
+        if law == "not_lt_zero_le":
+            return _arrow(not_lt, nonnegative)
+        if law == "zero_le_not_lt":
+            return _arrow(nonnegative, not_lt)
+        return _arrow(nonnegative, _app("Int.le", zero, _app("Int.add", a, _compact_int(1))))
+
+    assert target["id"] == law
+    assert target["type"] == _pi(_INT, claim)
+    _replay(tmp_path, declarations[:-1], target)
