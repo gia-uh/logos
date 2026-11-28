@@ -1,5 +1,6 @@
 """Apply the general certificates to finite data from the graph lesson."""
 
+from functools import cache
 from pathlib import Path
 import sys
 
@@ -10,7 +11,6 @@ from logos.domains.graph_theory import (
     _proper_coloring, _rewrite, _sized_coloring, _vertex,
     color_parent_tree_prefix, path_membership_transport,
 )
-from logos.domains.graphs import DirectedGraph
 from logos.sequence import _concat, _singleton
 
 from graph_reachability import example_graph, goal_answer, island_answer
@@ -19,33 +19,70 @@ from graph_reachability import example_graph, goal_answer, island_answer
 def _sequence(values):
     if len(values) == 1:
         return _singleton(values[0])
-    return _concat(_singleton(values[0]), _sequence(values[1:]))
+    split = len(values) // 2
+    return _concat(_sequence(values[:split]), _sequence(values[split:]))
+
+
+def _row_name(kind, values):
+    return kind + "_" + "_".join(map(str, values))
+
+
+@cache
+def _length_theorem(values):
+    @logos.theorem
+    def concrete_length():
+        return length(_sequence(values)) == len(values)
+
+    @concrete_length.proof
+    def prove_length(p):
+        if len(values) == 1:
+            return p.order("seq_singleton_len", values[0])
+        split = len(values) // 2
+        left, right = values[:split], values[split:]
+        joined = p.order("seq_concat_len", _sequence(left), _sequence(right))
+        joined = p.subst(p.subst(joined, _measure(p, left)), _measure(p, right))
+        return p.trans(joined, _linear_eq(p, lit(len(left)) + len(right), lit(len(values))))
+
+    concrete_length.name = _row_name("length", values)
+    return concrete_length
 
 
 def _measure(p, values):
-    first = p.order("seq_singleton_len", values[0])
-    if len(values) == 1:
-        return first
-    joined = p.order("seq_concat_len", _singleton(values[0]), _sequence(values[1:]))
-    joined = p.subst(p.subst(joined, first), _measure(p, values[1:]))
-    return p.trans(joined, _linear_eq(p, lit(1) + (len(values) - 1), lit(len(values))))
+    return p.apply(_length_theorem(values))
+
+
+@cache
+def _read_theorem(values, i):
+    @logos.theorem
+    def concrete_read():
+        return nth(_sequence(values), i) == values[i]
+
+    @concrete_read.proof
+    def prove_read(p):
+        if len(values) == 1:
+            return p.order("seq_singleton_at", values[0])
+        split = len(values) // 2
+        left, right = values[:split], values[split:]
+        head, tail = _sequence(left), _sequence(right)
+        if i < split:
+            index = lit(i)
+            bound = p.linear(index < length(head), using=[_measure(p, left)])
+            first = p.order("seq_concat_left_at", head, tail, index,
+                            using=[p.and_intro(p.linear(lit(0) <= index), bound)])
+            return p.trans(first, _read(p, left, i))
+        offset = lit(i - split)
+        bound = p.linear(offset < length(tail), using=[_measure(p, right)])
+        second = p.order("seq_concat_right_at", head, tail, offset,
+                         using=[p.and_intro(p.linear(lit(0) <= offset), bound)])
+        index = _linear_eq(p, length(head) + offset, lit(i), _measure(p, left))
+        return p.trans(p.subst(second, index), _read(p, right, i - split))
+
+    concrete_read.name = _row_name(f"read_{i}", values)
+    return concrete_read
 
 
 def _read(p, values, i):
-    if len(values) == 1:
-        return p.order("seq_singleton_at", values[0])
-    head, tail = _singleton(values[0]), _sequence(values[1:])
-    if i == 0:
-        bound = p.linear(lit(0) < length(head), using=[p.order("seq_singleton_len", values[0])])
-        first = p.order("seq_concat_left_at", head, tail, 0,
-                        using=[p.and_intro(p.linear(lit(0) <= 0), bound)])
-        return p.trans(first, p.order("seq_singleton_at", values[0]))
-    offset = lit(i - 1)
-    bound = p.linear(offset < length(tail), using=[_measure(p, values[1:])])
-    right = p.order("seq_concat_right_at", head, tail, offset,
-                    using=[p.and_intro(p.linear(lit(0) <= offset), bound)])
-    index = _linear_eq(p, length(head) + offset, lit(i), p.order("seq_singleton_len", values[0]))
-    return p.trans(p.subst(right, index), _read(p, values[1:], i - 1))
+    return p.apply(_read_theorem(values, i))
 
 
 def _finite_index(p, i, low, high, lower, upper, prove_at_index):
@@ -285,9 +322,7 @@ def main(output):
     graph = example_graph()
     path = goal_answer(graph).path
     members = island_answer(graph).separator
-    vertices = tuple(dict.fromkeys(path.vertices))
-    induced = DirectedGraph(vertices, ((u, v) for u, v in graph.edges if u in vertices and v in vertices))
-    theorem = path_application(induced, path, members.intersection(vertices))
+    theorem = path_application(graph, path, members)
     witness, tree = tree_application((0, 0, 0, 1))
     print("Parent tree colors:", witness)
     for proof, name in ((theorem, "path-fixture"), (tree, "tree-fixture")):

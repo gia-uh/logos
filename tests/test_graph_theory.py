@@ -61,6 +61,17 @@ def test_actual_graph_and_tree_instances(monkeypatch, tmp_path):
         assert any(node.get("tag") == "theorem_ref" and node["id"] == dependency
                    for node in _nodes(proof["proof"]))
 
+        if filename == "path-fixture.logos":
+            adjacency_application = next(
+                node for node in _nodes(proof["proof"])
+                if node.get("tag") == "forall_elim"
+                and node["proof"].get("tag") == "forall_elim"
+                and node["proof"]["proof"].get("id") == dependency
+            )
+            adjacency_application["term"] = {"tag": "empty"}
+            with pytest.raises(LogosProofError, match="Rust logos check failed"):
+                verify_artifact(json.dumps(proof).encode(), strict=True)
+
 
 def test_tree_induction_rejects_a_corrupted_witness(tmp_path):
     from logos.domains.graph_theory import color_parent_tree_prefix

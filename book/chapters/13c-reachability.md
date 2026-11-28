@@ -470,8 +470,9 @@ to `d`; the ranks only show that this acyclic version has no cycle.
 ## Apply the general theorems to finite data
 
 The companion `general_graph_proofs.py` applies the transport theorem to the
-induced subgraph on the fixture's path vertices. It uses the separator supplied
-by the fixture as the closed set, restricted to that subgraph. It also applies
+whole fixture graph. It uses the separator supplied by the fixture as the
+closed set, including the obligation for edges to vertices outside that set.
+It also applies
 the parent-tree theorem to a four-vertex tree and checks the returned colors
 `(0, 1, 1, 0)` against each actual parent edge.
 
