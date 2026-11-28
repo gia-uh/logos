@@ -14,7 +14,7 @@ def _elaborate_path_target():
     return target, [*prelude(), *translator.declarations.values()]
 
 
-def _zero_bound_induction(translator, node, scope, *, not_lt_le, le_not_lt):
+def _zero_bound_induction(translator, node, scope):
     """Adapt a legacy zero-bound induction proof using checked order maps."""
     from . import arithmetic, wire
     from .translate import Proof, TranslationError
@@ -34,7 +34,7 @@ def _zero_bound_induction(translator, node, scope, *, not_lt_le, le_not_lt):
     nonnegative = wire.app(wire.global_("Int.le"), zero, wire.var(0))
     converted_step = wire.lam(integer, wire.lam(nonnegative, wire.app(
         wire.lift(step.term, 2), wire.var(1),
-        wire.app(wire.global_(le_not_lt), zero, wire.var(1), wire.var(0)),
+        wire.app(wire.global_("zero_le_not_lt"), wire.var(1), wire.var(0)),
     )))
     induction = wire.app(wire.global_("Int.inductFromZero"), motive, base.term, converted_step)
     legacy_nonnegative = translator._arrow(
@@ -42,7 +42,7 @@ def _zero_bound_induction(translator, node, scope, *, not_lt_le, le_not_lt):
     )
     result = wire.lam(integer, wire.lam(legacy_nonnegative, wire.app(
         wire.lift(induction, 2), wire.var(1),
-        wire.app(wire.global_(not_lt_le), wire.var(1), zero, wire.var(0)),
+        wire.app(wire.global_("not_lt_zero_le"), wire.var(1), wire.var(0)),
     )))
     return Proof(result, wire.pi(
         integer, translator._arrow(legacy_nonnegative, 0, predicate, 0),
@@ -53,15 +53,12 @@ def _elaborate_path_membership(
     archived: bytes,
     *,
     order_declarations,
-    not_lt_le: str,
-    le_not_lt: str,
     predecessor_lt: str,
-    successor_nonnegative: str,
 ):
     """Replay the pinned path proof using the checked order declarations."""
     import json
 
-    from . import arithmetic, arithmetic_induction, wire
+    from . import arithmetic, arithmetic_induction, arithmetic_order_dual, wire
     from .receipts import _ObligationEvidence
     from .translate import Proof, TranslationError
 
@@ -77,18 +74,15 @@ def _elaborate_path_membership(
     def relation(symbol, left, right):
         return wire.app(order_globals[symbol], left, right)
 
-    def induction(translator, node, scope):
-        return _zero_bound_induction(
-            translator, node, scope, not_lt_le=not_lt_le, le_not_lt=le_not_lt,
-        )
-
     def law(translator, node, scope):
         if node["id"] != "not_lt_le" or len(node["args"]) != 2:
             raise TranslationError(f"unsupported path order law {node['id']!r}")
         left, right = [translator.term(arg, scope).term for arg in node["args"]]
+        if right != zero:
+            raise TranslationError("path order map requires the exact zero boundary")
         premise = translator._arrow(relation("Int.lt", left, right), 0)
         conclusion = relation("Int.le", right, left)
-        return Proof(wire.app(wire.global_(not_lt_le), left, right),
+        return Proof(wire.app(wire.global_("not_lt_zero_le"), left),
                      translator._arrow(premise, 0, conclusion, 0), 0)
 
     def linear(translator, node, scope):
@@ -115,12 +109,13 @@ def _elaborate_path_membership(
                     goal == relation("Int.le", zero, relation("Int.add", index, one))
                     and premise.type == relation("Int.le", zero, index)
                 ):
-                    return Proof(wire.app(wire.global_(successor_nonnegative), index, premise.term),
+                    return Proof(wire.app(wire.global_("zero_le_add_one"), index, premise.term),
                                  goal, level)
         raise TranslationError("linear step does not match a checked path inference")
 
-    translator.proof_handlers.update({"induction": induction, "core_law": law, "linear": linear})
+    translator.proof_handlers.update({"induction": _zero_bound_induction, "core_law": law, "linear": linear})
     translator.logic.eliminate(translator.logic.equality(0), 0)
+    translator.logic.eliminate(translator.logic.false(), 0)
     output = json.loads(translator.translate(bundle))
     target = next(entry for entry in output["declarations"] if entry["id"] == output["target"])
     if target["type"] != expected_type:
@@ -128,9 +123,13 @@ def _elaborate_path_membership(
     logic = [entry for entry in output["declarations"] if entry["id"].startswith("logic.")]
     proofs = [entry for entry in output["declarations"] if not entry["id"].startswith("logic.")]
     math = prelude(
-        "Int.inductFromZero", not_lt_le, le_not_lt, predecessor_lt, successor_nonnegative,
-        additional_declarations=[*arithmetic_induction._signed_induction_declarations(),
-                                 *order_declarations],
+        "Int.inductFromZero", "not_lt_zero_le", "zero_le_not_lt",
+        "zero_le_add_one", predecessor_lt,
+        additional_declarations=[
+            *arithmetic_induction._signed_induction_declarations(),
+            *arithmetic_order_dual._zero_order_declarations(),
+            *order_declarations,
+        ],
     )
     artifact = wire.encode([*logic, *math, *proofs], target["id"])
     return _ObligationEvidence(artifact, target["id"], expected_type)
