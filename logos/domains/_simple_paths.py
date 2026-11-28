@@ -267,3 +267,51 @@ def _prove_first_crossing_edge(p, order, adjacency, path, mask):
                     lambda i: _edge(order, adjacency, nth(path, k - 1), nth(path, i)))
     return p.witness(k, p.and_intro(p.and_intro(positive.result, bound),
                                     p.and_intro(p.and_intro(previous.result, outside), edge)))
+
+
+def _simple_path(order, adjacency, path, u, v):
+    size = length(path)
+    return ((lit(0) < size) & ((nth(path, 0) == u) & (nth(path, size - 1) == v)) &
+            (_path_vertices(order, path) & (_path_edges(order, adjacency, path) &
+                                            _distinct_vertices(path, size))))
+
+
+def _connected(order, adjacency):
+    return forall(Int, Int, lambda u, v: chain(
+        _vertex(order, u), _vertex(order, v),
+        exists(Seq, lambda path: _simple_path(order, adjacency, path, u, v))))
+
+
+def _crossing(order, adjacency, mask, a, b):
+    return (_selected(mask, a) & ~_selected(mask, b)) & _edge(order, adjacency, a, b)
+
+
+@logos.theorem
+def _connected_cut(order: Int, adjacency: Seq, mask: Seq, u: Int, v: Int):
+    """A path supplied by connectedness witnesses a cut-crossing edge."""
+    return chain(
+        _connected(order, adjacency), _vertex(order, u), _vertex(order, v),
+        _selected(mask, u), ~_selected(mask, v),
+        exists(Int, lambda a: exists(Int, lambda b: _crossing(order, adjacency, mask, a, b))))
+
+
+
+@_connected_cut.proof
+def _prove_connected_cut(p, order, adjacency, mask, u, v):
+    connected = p.assume(_connected(order, adjacency))
+    has_u = p.assume(_vertex(order, u))
+    has_v = p.assume(_vertex(order, v))
+    inside = p.assume(_selected(mask, u))
+    outside = p.assume(~_selected(mask, v))
+    path, simple = p.obtain(p.apply(connected, u, v, has_u, has_v))
+    nonempty = simple.left().left()
+    endpoints = simple.left().right()
+    edges = simple.right().right().left()
+    inside = _rewrite(p, p.symm(endpoints.left()), inside, lambda a: _selected(mask, a))
+    outside = _rewrite(p, p.symm(endpoints.right()), outside, lambda b: ~_selected(mask, b))
+    k, crossing = p.obtain(p.apply(_first_crossing_edge, order, adjacency, path, mask,
+                                   nonempty, edges, inside, outside))
+    a, b = nth(path, k - 1), nth(path, k)
+    right = p.exists(exists(Int, lambda b: _crossing(order, adjacency, mask, a, b)),
+                     b, crossing.right())
+    return p.witness(a, right)

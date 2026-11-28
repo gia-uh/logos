@@ -1,9 +1,9 @@
 """Facts about replacing a single entry in a finite numbering sequence."""
 
 import logos
-from logos import Int, Seq, chain, length, lit, nth
-from logos.domains.graph_theory import _linear_eq, _rewrite
-from logos.sequence import _concat, _singleton, _slice
+from logos import Int, Seq, chain, exists, forall, length, lit, nth
+from logos.domains.graph_theory import _last_index, _linear_eq, _read_last, _read_old, _rewrite
+from logos.sequence import _concat, _empty, _singleton, _slice
 
 
 def _replace_entry(xs, i, value):
@@ -149,3 +149,75 @@ def _prove_update_other_lookup(p, xs, i, value, j):
                            lambda k: nth(suffix, offset) == nth(xs, k))
             cases.finish(p.trans(p.trans(read, from_tail), old))
     return cases.result
+
+
+def _constant_entries(xs, size, value):
+    return forall(Int, lambda j: chain(lit(0) <= j, j < size, nth(xs, j) == value))
+
+
+@logos.theorem
+def _empty_entries(value: Int, j: Int):
+    return chain(lit(0) <= j, j < 0, nth(_empty(), j) == value)
+
+
+@_empty_entries.proof
+def _prove_empty_entries(p, value, j):
+    lower = p.assume(lit(0) <= j)
+    upper = p.assume(j < 0)
+    return p.ex_falso(p.linear(False, using=[lower, upper]))
+
+
+@logos.theorem
+def _append_constant(xs: Seq, value: Int):
+    size = length(xs)
+    return _constant_entries(xs, size, value) >> _constant_entries(
+        _concat(xs, _singleton(value)), size + 1, value)
+
+
+@_append_constant.proof
+def _prove_append_constant(p, xs, value):
+    size = length(xs)
+    constant = p.assume(_constant_entries(xs, size, value))
+    with p.fix("j") as fixed:
+        j = fixed.variable
+        lower = p.assume(lit(0) <= j)
+        upper = p.assume(j < size + 1)
+        with p.cases(p.order("lt_decidable", j, size)) as cases:
+            with cases.left() as before:
+                old = p.apply(constant, j, lower, before)
+                cases.finish(p.trans(_read_old(p, xs, value, j, lower, before), old))
+            with cases.right() as not_before:
+                last = _last_index(p, j, size, not_before, upper)
+                cases.finish(_rewrite(p, p.symm(last), _read_last(p, xs, value),
+                                      lambda k: nth(_concat(xs, _singleton(value)), k) == value))
+        fixed.finish(cases.result)
+    return fixed.result
+
+
+@logos.theorem
+def _constant_sequence(size: Int, value: Int):
+    return ~(size < 0) >> exists(Seq, lambda xs:
+                                (length(xs) == size) & _constant_entries(xs, size, value))
+
+
+@_constant_sequence.proof
+def _prove_constant_sequence(p, size, value):
+    nonnegative = p.assume(~(size < 0))
+    with p.induction(size, nonnegative=nonnegative) as induction:
+        with induction.base() as base:
+            base.finish(p.witness(_empty(), p.and_intro(p.order("seq_empty_len"),
+                                                        p.apply(_empty_entries, value))))
+        with induction.step() as step:
+            k = step.variable
+            xs, old = p.obtain(step.hypothesis)
+            grown = _concat(xs, _singleton(value))
+            old_entries = _rewrite(p, p.symm(old.left()), old.right(),
+                                   lambda n: _constant_entries(xs, n, value))
+            entries = p.apply(_append_constant, xs, value, old_entries)
+            next_size = _linear_eq(p, length(xs) + 1, k + 1, old.left())
+            entries = _rewrite(p, next_size, entries,
+                               lambda n: _constant_entries(grown, n, value))
+            grown_size = p.order("seq_concat_len", xs, _singleton(value))
+            grown_size = p.subst(grown_size, p.order("seq_singleton_len", value))
+            step.finish(p.witness(grown, p.and_intro(p.trans(grown_size, next_size), entries)))
+    return induction.result
