@@ -98,6 +98,8 @@ def test_savings_inventory_matches_the_ordered_original_obligations():
     frozen = _savings_input(directory / "counting.py", directory / "savings-artifact.logos")
     input_ = json.loads(frozen.proof)
     inventory = json.loads((Path(__file__).parent / "fixtures/foundation_savings_vcs.json").read_bytes())
+    canonical = json.dumps(input_, sort_keys=True, separators=(",", ":")).encode()
+    assert hashlib.sha256(canonical).hexdigest() == inventory["canonical_artifact_json_sha256"]
     names = {function["id"]: function["name"] for function in input_["functions"]}
 
     pairs = [

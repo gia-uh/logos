@@ -360,6 +360,10 @@ def test_program_replay_rejects_redefined_global_with_same_type_and_valid_proof(
     options = {"checker": Path(checker), "cwd": tmp_path}
     assert _check_program(first, candidates=candidates, **options)
     key = (plan.source_ref, "main")
+    unrelated = candidates[plan.source_ref, "read0"]
+    _check_regenerated_claim(unrelated, unrelated, **options)
+    with pytest.raises(_ObligationReplayError, match="differs from regenerated source"):
+        _check_program(first, candidates={**candidates, key: unrelated}, **options)
     bundle = json.loads(candidates[key])
     definition = next(entry for entry in bundle["declarations"] if entry["id"] == "Seq.nth")
     definition["body"] = wire.lam(

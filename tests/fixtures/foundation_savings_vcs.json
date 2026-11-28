@@ -383,5 +383,7 @@
       "source_path": "logos/_panel_count.py",
       "regenerated_artifact_sha256": "2e85c9b896cc05711f44c268a2d3c06b0d00fb08e2482d8cf0d7168c586bc5e8"
     }
-  ]
+  ],
+  "regenerated_artifact_sha256": "4510e12cdde850af3815dcdb95bd61af8cf59aed6199ddefc9405fc543d08f49",
+  "canonical_artifact_json_sha256": "f5852a6e8ffa34691918555843ac1a409b8a114b4ea24bce0b011624ac79bee0"
 }
