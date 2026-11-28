@@ -133,15 +133,17 @@ def test_the_chapter_embeds_the_whole_inspect_reading(tmp_path):
         *[("h4", section) for section in SECTIONS],
     ]
 
-    # The exact content the verifier printed, in source order.
-    assert 'Target      <code>"compose"</code>' in proof or '"compose"' in proof
+    # The v2 reading names the checked target as inline code. HTML escapes the
+    # JSON quotes, so compare the rendered form, not the Markdown source.
+    assert '<code>&quot;compose&quot;</code>' in proof
     assert "None." in proof
     assert "Verified." not in proof
     assert "logos-core-v1" not in proof
     assert "Uses zero custom axioms." not in proof
     assert "The conclusion follows from (14)." not in proof
-    latex = " ".join(re.findall(r'data-latex="([^"]*)"', proof))
-    assert r"\forall P \in \mathsf{Prop}" in latex or "Pi" in proof
+    # The checked type is the v2 wire term: a Pi whose domains are universes.
+    assert '<span class="s2">"pi"</span>' in proof
+    assert '<span class="s2">"universe"</span>' in proof
 
     # The v2 reading carries the checked judgment, not a numbered derivation.
     assert "<strong>(" not in proof

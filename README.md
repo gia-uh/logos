@@ -74,7 +74,8 @@ logos check --strict --json migrated.logos
 ```
 
 A `@logos.function` export is a program receipt containing individual v2
-verification conditions. Use `python -m logos check --strict first.logos` and
+verification conditions. The `logos.program_contract` loop form exports the
+same format. Use `python -m logos check --strict first.logos` and
 `python -m logos inspect first.logos` to replay the archived conditions. Use
 `first.verify("first.logos")` in the program's Python module to regenerate the
 conditions from live source and callees and compare them with the receipt.
@@ -351,9 +352,9 @@ binary_search.check()
 
 The checker assumes the named invariants together at the loop head and proves each one after every iteration, so a failure names `loop0.preserve.bounds`, `loop0.preserve.answer_or_searching`, or the variant `loop0.variant_decreases.remaining`. It recomputes every verification condition from the exported program and checks the proof supplied for each one; no loop summary is trusted.
 
-Run the [full example](https://github.com/gia-uh/logos/blob/main/book/examples/binary_search.py) with `python book/examples/demo_binary_search.py`, then `logos check --strict binary_search.logos`. The contract covers the empty sequence, duplicates and an absent target. A mutated midpoint, a weakened bound, a missing sortedness premise, a changed source and a forged or missing obligation are rejected.
+Run the [full example](https://github.com/gia-uh/logos/blob/main/book/examples/binary_search.py) with `python book/examples/demo_binary_search.py`, then `python -m logos check --strict binary_search.logos`. The contract covers the empty sequence, duplicates and an absent target. A mutated midpoint, a weakened bound, a missing sortedness premise, a changed source and a forged or missing obligation are rejected.
 
-The supported fragment is `int` and `list[int]`, straight-line assignments, one `if`/`else` tree, one `while` loop with a final return, direct calls to module-level functions declared with `@logos.function`, and integer and sequence operations. Recursion, calls through values or arbitrary globals, list mutation, early returns inside a loop, nested loops and unchecked declarations used as axioms are outside it. Unsupported syntax is refused at its source line when the decorator is applied. The authoring layer re-reads the module and every callee on each check, inspect and export; the Rust checker verifies the artifact's programs and proofs as given. The older `@logos.theorem(about=...)` form and `logos.program_contract` remain available for the single-return, branch and loop fragments documented below.
+The supported fragment is `int` and `list[int]`, straight-line assignments, one `if`/`else` tree, one `while` loop with a final return, direct calls to module-level functions declared with `@logos.function`, and integer and sequence operations. Recursion, calls through values or arbitrary globals, list mutation, early returns inside a loop, nested loops and unchecked declarations used as axioms are outside it. Unsupported syntax is refused at its source line when the decorator is applied. The authoring layer re-reads the module and every callee on each check, inspect and export. It regenerates each verification condition, checks that condition natively, and records the source reference as unverified metadata in the receipt. The older `@logos.theorem(about=...)` form and `logos.program_contract` remain available for the single-return, branch and loop fragments documented below; a loop contract follows the same program-receipt path.
 
 ## Prove infinitely many primes
 

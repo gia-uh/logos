@@ -17,6 +17,7 @@ from typing import Callable, Mapping
 from logos.contracts import LogosContractError, ProgramTheorem, _same_code
 from logos.declarative import program_statement
 from logos.expr import Expr
+from logos.portable import LogosProofError
 from logos.programs import Program
 from logos.proofs import ProofSearchError, build_program_obligations, prove_condition, verification_conditions
 
@@ -134,9 +135,20 @@ def _check_program(
 
     def check(plan, name, goal):
         if elaborate is None:
-            expected = _elaborate_program_input(proposals[plan.source_ref, name], plan.source_ref)
+            try:
+                expected = _elaborate_program_input(
+                    proposals[plan.source_ref, name], plan.source_ref,
+                )
+            except (ValueError, LogosProofError) as error:
+                # Name the verification condition before the translator's
+                # missing-declaration diagnostic, so the first blocker is the
+                # actual VC rather than a bare importer error.
+                raise ProofSearchError(f"{name}: {error}") from error
         else:
-            expected = elaborate(name, goal, plan.source_ref)
+            try:
+                expected = elaborate(name, goal, plan.source_ref)
+            except (ValueError, LogosProofError) as error:
+                raise ProofSearchError(f"{name}: {error}") from error
         supplied = expected.artifact if candidates is None else candidates[plan.source_ref, name]
         checked = _check_regenerated_claim(expected.artifact, supplied, checker=checker, cwd=cwd)
         if json.loads(checked.judgment_json)["unverified_program_ref"] != plan.source_ref:
@@ -153,4 +165,12 @@ def _check_program(
     fresh = _source_obligations(function)
     if [plan.source_ref for plan in plans] != [plan.source_ref for plan in fresh]:
         raise ValueError("source binding changed during replay")
+    # Every program in the call chain keeps the obligations just checked, not
+    # only the root. The freshness pass rebuilds each program, so attach by
+    # source reference after it; otherwise checking a caller leaves a callee's
+    # certified program with an empty obligation map.
+    by_reference = {receipt.source_ref: receipt for receipt in receipts}
+    for plan in fresh:
+        receipt = by_reference[plan.source_ref]
+        plan.program.obligations = {item.name: item for item in receipt.obligations}
     return receipts
