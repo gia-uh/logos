@@ -11,7 +11,7 @@ from fractions import Fraction
 from logos.core_laws import law_statement
 from logos.expr import (
     Add, And, App, Div, Eq, Expr, ExistsNode, ForallNode, Implies, Le, Len, Lit, Lt,
-    Mul, Neg, Not, Nth, Or, Pow, Sorted, Sub, Var,
+    Mul, Neg, Not, Nth, Or, Pow, Sorted, Sub, Var, _StructuredTerm,
 )
 from logos.helpers import structural_eq, substitute_symbols
 from logos.kernel import (
@@ -20,7 +20,7 @@ from logos.kernel import (
     NotIntro, OrIntroL, OrIntroR, Refl, Symm,
 )
 from logos.programs import Assign, Call, If, NamedClause, Program, Return, While
-from logos.sequence import length, nth
+from logos.sequence import _slice_bounds, length, nth
 
 
 class ProofSearchError(Exception):
@@ -120,6 +120,12 @@ class _Generator:
                 target = self._variable(statement.target)
                 q = _subst(q, {id(target): value})
                 requirement = _subst(callee.requires, mapping)
+                if callee is self.program:
+                    measure = self.program.measure
+                    if measure is None:
+                        raise ProofSearchError("a recursive call needs a measure")
+                    called_measure = _subst(measure, mapping)
+                    requirement = And(requirement, And(Le(Lit(0), called_measure), Lt(called_measure, measure)))
                 guarantee = _subst(callee.ensures, mapping)
                 q = And(requirement, Implies(guarantee, q))
             else:
@@ -229,6 +235,8 @@ class _Generator:
 
 
 def _evaluation_guards(expr: Expr):
+    if isinstance(expr, _StructuredTerm) and expr.op == "slice":
+        yield _slice_bounds(*expr.args)
     if isinstance(expr, Nth):
         yield (Lit(0) <= expr.index) & (expr.index < length(expr.seq))
     if isinstance(expr, Div):
@@ -269,6 +277,10 @@ def verification_conditions(program: Program) -> dict[str, Expr]:
     main = Implies(program.requires, generator.wp(program.body, program.ensures))
     if not generator.returned:
         raise ProofSearchError("program has no return statement")
+    if program.measure is not None:
+        generator.obligations["recursive.measure_nonnegative"] = Implies(
+            program.requires, Le(Lit(0), program.measure)
+        )
     if program.loop_frames:
         generator.framed_loops(program.body)
     generator.reads_in(program.body, program.requires, {})
@@ -650,8 +662,9 @@ class _Search:
                 if isinstance(fact.expr, Lt) and structural_eq(fact.expr.left, goal.left) and structural_eq(fact.expr.right, goal.right):
                     # a < b -> a <= b, then antisymmetry with b <= a if available.
                     pass
-            if self._antisymmetry(goal, facts, depth) is not None:
-                return self._antisymmetry(goal, facts, depth)
+            result = self._antisymmetry(goal, facts, depth)
+            if result is not None:
+                return result
             raise ProofSearchError(f"cannot prove equality {_show(goal)}")
 
         if isinstance(goal, (Le, Lt)):

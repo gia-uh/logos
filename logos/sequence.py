@@ -7,7 +7,7 @@ inside ``[0, length(xs))``.
 """
 from __future__ import annotations
 
-from logos.expr import Expr, ExistsNode, ForallNode, Len, Lit, Nth, Sorted, Var
+from logos.expr import And, Expr, ExistsNode, ForallNode, Le, Len, Lit, Nth, Sorted, Var, _StructuredTerm, _lift
 
 
 class SeqType:
@@ -53,3 +53,43 @@ def occurrence(xs: Expr, target: Expr) -> Expr:
     i = Var("i", int)
     body = (Lit(0) <= i) & (i < length(xs)) & (nth(xs, i) == target)
     return ExistsNode(i, body)
+
+
+def _empty():
+    return _StructuredTerm("empty", ())
+
+
+def _singleton(value):
+    return _StructuredTerm("singleton", (_lift(value),))
+
+
+def _concat(left, right):
+    return _StructuredTerm("concat", (left, right))
+
+
+def _slice(xs, lo, hi):
+    return _StructuredTerm("slice", (xs, _lift(lo), _lift(hi)))
+
+
+def _slice_bounds(xs, lo, hi):
+    return And(And(Le(Lit(0), lo), Le(lo, hi)), Le(hi, length(xs)))
+
+
+class _PairType:
+    def __repr__(self):
+        return "pair"
+
+
+_Pair = _PairType()
+
+
+def _pair(sequence, count):
+    return _StructuredTerm("pair", (sequence, _lift(count)))
+
+
+def _first(pair):
+    return _StructuredTerm("first", (pair,))
+
+
+def _second(pair):
+    return _StructuredTerm("second", (pair,))

@@ -12,7 +12,7 @@ import threading
 
 from logos.expr import (
     Add, And, App, Div, Eq, Expr, ExistsNode, ForallNode, Implies, Le, Len,
-    Lit, Lt, Mul, Neg, Not, Nth, Or, Pow, Sorted, Sub, Var,
+    Lit, Lt, Mul, Neg, Not, Nth, Or, Pow, Sorted, Sub, Var, _StructuredTerm,
 )
 from logos.kernel import (
     AndElimL, AndElimR, AndIntro, AxiomRef, Block, Congr, CoreLaw, EqSubst, ExistsElim,
@@ -121,7 +121,9 @@ def _sort(type_):
         return "int"
     if type_ is bool:
         return "prop"
-    from logos.sequence import SeqType
+    from logos.sequence import SeqType, _Pair
+    if type_ is _Pair:
+        return "pair"
     if isinstance(type_, SeqType):
         return "seq"
     raise LogosProofError(f"unsupported portable sort {type_!r}")
@@ -135,6 +137,9 @@ def _result_type(expr):
             return type(value)
         case Add() | Sub() | Mul() | Div() | Pow() | Neg() | Len() | Nth():
             return int
+        case _StructuredTerm(op, _):
+            from logos.sequence import Seq, _Pair
+            return {"pair": _Pair, "second": int}.get(op, Seq)
         case Sorted():
             return bool
         case Eq() | Lt() | And() | Or() | Not() | Implies() | ForallNode() | ExistsNode():
@@ -297,9 +302,14 @@ def artifact_bytes(
             )
         encoding_programs.add(key)
         for call in call_statements(program):
+            if call.callee.program is program and program.measure is not None:
+                continue
             encode_program(call.callee.program, None)
         scope = declare(tuple(item.var for item in program.variables))
         program_scopes[key] = scope
+        id_ = f"g{len(program_ids) + 1}"
+        register(id_)
+        program_ids[key] = id_
         names = {item.name: symbol_ids[id(item.var)] for item in program.variables}
         function = function_id(program.function)
         body = [encode_statement(statement, scope, names) for statement in program.body]
@@ -325,13 +335,11 @@ def artifact_bytes(
                     for clause in callee.ensures_clauses
                 ],
             })
-        id_ = f"g{len(program_ids) + 1}"
-        register(id_)
-        program_ids[key] = id_
         programs.append({
             "id": id_,
             "function": function,
             **({"loop_frames": True} if program.loop_frames else {}),
+            **({"measure": proposition(program.measure, scope)} if program.measure is not None else {}),
             "params": [symbol_ids[id(item.var)] for item in program.params],
             "locals": [symbol_ids[id(item.var)] for item in program.locals],
             "ghosts": [symbol_ids[id(item.var)] for item in program.ghosts],
@@ -383,6 +391,9 @@ def artifact_bytes(
                 return {"tag": type(expr).__name__.lower(), "left": encode(left), "right": encode(right)}
             case Len(seq):
                 return {"tag": "len", "seq": encode(seq)}
+            case _StructuredTerm(op, args):
+                return {"tag": "value", "op": op,
+                        "args": [proposition(arg, scope, bound) for arg in args]}
             case Nth(seq, index):
                 return {"tag": "nth", "seq": encode(seq), "index": encode(index)}
             case Sorted(seq):
@@ -616,15 +627,14 @@ def _checker_capabilities(executable: str) -> dict:
     return contract
 
 
-def verify_artifact(artifact: bytes) -> ProofReceipt:
+def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
     executable = _checker_executable()
 
     # The capability contract may be reused; the check below still runs for
     # every artifact, so a warm cache never becomes a cached verdict.
     _checker_capabilities(executable)
-    result = _checker_response(
-        _checker_invoke(executable, ["check", "--json", "-"], artifact), "check"
-    )
+    args = ["check", "--json", "--strict", "-"] if strict else ["check", "--json", "-"]
+    result = _checker_response(_checker_invoke(executable, args, artifact), "check")
     digest = sha256(artifact).hexdigest()
     if (
         result.get("status") != "verified"
@@ -632,6 +642,7 @@ def verify_artifact(artifact: bytes) -> ProofReceipt:
         or result.get("format") != FORMAT
         or result.get("theory") != THEORY
         or not isinstance(result.get("custom_axioms"), list)
+        or (strict and result["custom_axioms"] != [])
         or result.get("statement") != json.loads(artifact)["target"]
     ):
         raise LogosProofError("Rust logos checker returned no matching verification")

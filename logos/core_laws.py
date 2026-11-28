@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from logos.expr import (
     Add, And, Div, Eq, Expr, ForallNode, Implies, Le, Len, Lit, Lt, Mul, Neg, Not,
-    Nth, Or, Sorted, Var,
+    Nth, Or, Sorted, Sub, Var,
 )
+
+from logos.sequence import _concat, _empty, _singleton, _slice, _slice_bounds
 
 _INT = "int"
 _SEQ = "seq"
@@ -180,6 +182,21 @@ LAWS = {
     "div_floor_interval": ((_INT, _INT, _INT), lambda a, b, q: _imp(
         _lt(_int(0), b), _imp(_le(_mul(q, b), a),
             _imp(_lt(a, _mul(_add(q, _int(1)), b)), _eq(_div(a, b), q))))),
+    "div_floor_lower": ((_INT, _INT, _INT), lambda a, b, q: Implies(
+        Lt(Lit(0), b), Implies(Le(Mul(q, b), a), Le(q, Div(a, b))))),
+    "seq_empty_len": ((), lambda: Eq(Len(_empty()), Lit(0))),
+    "seq_singleton_len": ((_INT,), lambda v: Eq(Len(_singleton(v)), Lit(1))),
+    "seq_singleton_at": ((_INT,), lambda v: Eq(Nth(_singleton(v), Lit(0)), v)),
+    "seq_concat_len": ((_SEQ, _SEQ), lambda xs, ys: Eq(Len(_concat(xs, ys)), Add(Len(xs), Len(ys)))),
+    "seq_concat_left_at": ((_SEQ, _SEQ, _INT), lambda xs, ys, i: Implies(
+        And(Le(Lit(0), i), Lt(i, Len(xs))), Eq(Nth(_concat(xs, ys), i), Nth(xs, i)))),
+    "seq_concat_right_at": ((_SEQ, _SEQ, _INT), lambda xs, ys, i: Implies(
+        And(Le(Lit(0), i), Lt(i, Len(ys))), Eq(Nth(_concat(xs, ys), Add(Len(xs), i)), Nth(ys, i)))),
+    "seq_slice_len": ((_SEQ, _INT, _INT), lambda xs, lo, hi: Implies(
+        _slice_bounds(xs, lo, hi), Eq(Len(_slice(xs, lo, hi)), Sub(hi, lo)))),
+    "seq_slice_at": ((_SEQ, _INT, _INT, _INT), lambda xs, lo, hi, i: Implies(
+        _slice_bounds(xs, lo, hi), Implies(And(Le(Lit(0), i), Lt(i, Sub(hi, lo))),
+                                         Eq(Nth(_slice(xs, lo, hi), i), Nth(xs, Add(lo, i)))))),
     "length_nonneg": ((_SEQ,), lambda xs: _le(_int(0), _len(xs))),
     "sorted_elim": ((_SEQ, _INT, _INT), _sorted_elim),
     "sorted_lower": ((_SEQ, _INT, _INT, _INT), _sorted_lower),

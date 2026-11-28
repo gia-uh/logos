@@ -45,6 +45,7 @@ ORDER = [
     "12-binary-search.md",
     "13-production-contract.md",
     "13a-two-client-lock.md",
+    "13b-bounded-response.md",
     "14-developer-guide.md",
     "15-api-reference.md",
 ]
@@ -114,6 +115,11 @@ EXPECTED = {
         "Candidate states: 12", "Both inside is a candidate: True",
         "Exact lock certificate verified.", "Correct model rejects: illegal step 2",
         "Handoff solution certificate verified.", "failed closure under",
+    ],
+    "13b-bounded-response.md": [
+        "all-prefixes: strict proof verified", "complete-trace: strict proof verified",
+        "Recorded missing acknowledgement verified", "Universal claim fails on the waiting branch",
+        "Boundary predictions verified: (False, True, False)",
     ],
     "14-developer-guide.md": [
         "overlap_self: True",
@@ -455,3 +461,19 @@ def test_lock_chapter_matches_standalone_model_and_checks_handoff(tmp_path):
     )
     assert not (tmp_path / "invalid-lock.logos").exists()
     assert not (tmp_path / "invalid-handoff.logos").exists()
+
+
+def test_temporal_lesson_matches_installed_example_and_checks_predictions(tmp_path):
+    name = "13b-bounded-response.md"
+    result, html = render(tmp_path, name)
+    assert result.returncode == 0, result.stderr
+    assert "Boundary predictions verified: (False, True, False)" in html
+    subprocess.run(
+        [sys.executable, "-I", str(ROOT / "examples" / "request_ack.py"), "replay", str(tmp_path)],
+        cwd=tmp_path, env=environment(), check=True,
+    )
+    assert not (tmp_path / "invalid-mutant.logos").exists()
+    source = (CHAPTERS / name).read_text(encoding="utf-8")
+    wrong = source.replace("predictions = (False, True, False)", "predictions = (True, True, False)")
+    _, broken_html = render(tmp_path, name, wrong)
+    assert "recorded trace has the opposite truth value" in broken_html

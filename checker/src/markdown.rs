@@ -405,7 +405,7 @@ fn has_power(expr: &Proposition) -> bool {
         | Exists { body, .. }
         | Neg { operand: body }
         | Not { operand: body } => has_power(body),
-        App { args, .. } => args.iter().any(has_power),
+        App { args, .. } | Value { args, .. } => args.iter().any(has_power),
         _ => false,
     }
 }
@@ -419,6 +419,7 @@ fn domain(sort: Sort) -> &'static str {
         Sort::Int => "\\mathbb{Z}",
         Sort::Prop => "\\mathsf{Prop}",
         Sort::Seq => "\\mathsf{Seq}(\\mathbb{Z})",
+        Sort::Pair => "\\mathsf{Seq}(\\mathbb{Z}) \\times \\mathbb{Z}",
     }
 }
 
@@ -583,6 +584,16 @@ impl<'a> Math<'a> {
                 return grouped(
                     format!("{quantifier} {label} \\in {},\\quad {body}", domain(*sort)),
                     nested,
+                );
+            }
+            Value { op, args } => {
+                return format!(
+                    "{}({})",
+                    op.name(),
+                    args.iter()
+                        .map(|arg| self.term(arg, vars, false, formal))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 );
             }
             App { id, args } => {

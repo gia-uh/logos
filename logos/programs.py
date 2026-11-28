@@ -97,6 +97,7 @@ class Program:
     requires_clauses: tuple[NamedClause, ...] = ()
     ensures_clauses: tuple[NamedClause, ...] = ()
     loop_frames: bool = False
+    measure: Expr | None = None
 
     @property
     def variables(self) -> tuple[ProgramVariable, ...]:

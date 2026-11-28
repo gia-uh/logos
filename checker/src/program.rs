@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::Proposition;
+use crate::syntax::{ValueOp, slice_bounds};
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +54,8 @@ pub struct Program {
     pub result: String,
     #[serde(default)]
     pub loop_frames: bool,
+    #[serde(default)]
+    pub measure: Option<Proposition>,
     pub requires: Proposition,
     pub ensures: Proposition,
     #[serde(default)]
@@ -267,9 +270,9 @@ pub fn check_calls(program: &Program, callees: &HashMap<String, CalleeInfo>) -> 
                             program.id, call, site.callee
                         )
                     })?;
-                    if site.callee == program.id && program.id == site.callee {
+                    if site.callee == program.id && program.measure.is_none() {
                         return Err(format!(
-                            "program {}: recursive call to itself is not supported",
+                            "program {}: recursive call needs a measure",
                             program.id
                         ));
                     }
@@ -393,6 +396,10 @@ fn subst(expr: &Proposition, mapping: &BTreeMap<String, Proposition>) -> Proposi
             id: id.clone(),
             args: args.iter().map(|arg| subst(arg, mapping)).collect(),
         },
+        Value { op, args } => Value {
+            op: *op,
+            args: args.iter().map(|arg| subst(arg, mapping)).collect(),
+        },
     }
 }
 
@@ -506,7 +513,22 @@ impl<'a> Generator<'a> {
             mapping.insert(formal.clone(), actual.clone());
         }
         mapping.insert(callee.result.clone(), application.clone());
-        let requires = subst(&callee.requires, &mapping);
+        let mut requires = subst(&callee.requires, &mapping);
+        if site.callee == self.program.id {
+            let measure = self
+                .program
+                .measure
+                .as_ref()
+                .ok_or("program: recursive call needs a measure")?;
+            let called_measure = subst(measure, &mapping);
+            requires = and(
+                requires,
+                and(
+                    le(int(0), called_measure.clone()),
+                    lt(called_measure, measure.clone()),
+                ),
+            );
+        }
         let ensures = subst(&callee.ensures, &mapping);
         let _ = target;
         Ok((requires, ensures, application))
@@ -843,7 +865,18 @@ fn collect_guards(expr: &Proposition, result: &mut Vec<Proposition>) {
         | Sorted { seq: operand }
         | Forall { body: operand, .. }
         | Exists { body: operand, .. } => collect_guards(operand, result),
-        App { args, .. } => {
+        Value {
+            op: ValueOp::Slice,
+            args,
+        } => {
+            if let [xs, lo, hi] = args.as_slice() {
+                result.push(slice_bounds(xs.clone(), lo.clone(), hi.clone()));
+            }
+            for arg in args {
+                collect_guards(arg, result);
+            }
+        }
+        App { args, .. } | Value { args, .. } => {
             for arg in args {
                 collect_guards(arg, result);
             }
@@ -876,6 +909,12 @@ pub fn conditions(
         program.requires.clone(),
         generator.wp(&program.body, program.ensures.clone())?,
     );
+    if let Some(measure) = &program.measure {
+        generator.obligations.push((
+            "recursive.measure_nonnegative".into(),
+            implies(program.requires.clone(), le(int(0), measure.clone())),
+        ));
+    }
     if program.loop_frames {
         generator.framed_loops(&program.body)?;
         if generator.loops != program.ghosts.len() {
@@ -970,6 +1009,13 @@ fn abstract_symbols(
             name: name.clone(),
             sort: *sort,
             body: Box::new(abstract_symbols(body, mapping, depth + 1)),
+        },
+        Value { op, args } => Value {
+            op: *op,
+            args: args
+                .iter()
+                .map(|arg| abstract_symbols(arg, mapping, depth))
+                .collect(),
         },
         App { id, args } => App {
             id: id.clone(),
@@ -1068,7 +1114,7 @@ fn visit_symbols(expression: &Proposition, visit: &mut impl FnMut(&str)) {
         | Pow { base: operand, .. }
         | Forall { body: operand, .. }
         | Exists { body: operand, .. } => visit_symbols(operand, visit),
-        App { args, .. } => {
+        App { args, .. } | Value { args, .. } => {
             for argument in args {
                 visit_symbols(argument, visit);
             }
@@ -1122,6 +1168,12 @@ pub fn check_definite_assignment(program: &Program) -> Result<(), String> {
     check_symbols(&program.requires, &initialized)?;
     let mut assigned = HashSet::new();
     assigned_names(&program.body, &mut assigned);
+    if let Some(measure) = &program.measure {
+        check_symbols(measure, &initialized)?;
+        if !initialized.is_disjoint(&assigned) {
+            return Err("program: measured parameters cannot be reassigned".into());
+        }
+    }
     let mut post_scope: HashSet<String> = initialized.difference(&assigned).cloned().collect();
     post_scope.insert(program.result.clone());
     check_symbols(&program.ensures, &post_scope)?;
@@ -1162,6 +1214,12 @@ fn check_runtime_expr(
         }
         Neg { operand } | Not { operand } | Len { seq: operand } => {
             check_runtime_expr(operand, initialized)
+        }
+        Value { args, .. } => {
+            for argument in args {
+                check_runtime_expr(argument, initialized)?;
+            }
+            Ok(())
         }
         _ => Err("program: an executable expression contains a logic-only term".into()),
     }

@@ -34,7 +34,7 @@ from pathlib import Path
 
 from logos.expr import (
     Add, And, App, Div, Eq, ExistsNode, Expr, ForallNode, Implies, Le, Len, Lit,
-    Lt, Mod, Mul, Neg, Not, Nth, Or, Pow, Sorted, Sub, Var,
+    Lt, Mod, Mul, Neg, Not, Nth, Or, Pow, Sorted, Sub, Var, _StructuredTerm,
 )
 from logos.helpers import free_symbol_ids, normalize_order, structural_eq, substitute_symbols
 from logos.kernel import (
@@ -99,6 +99,8 @@ def _render(expr: Expr, parent: int = 0) -> str:
             return f"({text})" if _PREC["unary"] < parent else text
         case Len(seq):
             return f"len({_render(seq)})"
+        case _StructuredTerm(op, args):
+            return f"{op}({', '.join(format_expr(arg) for arg in args)})"
         case Nth(seq, index):
             return f"{_render(seq, _PREC['atom'])}[{_render(index)}]"
         case Sorted(seq):
