@@ -12,7 +12,7 @@ from logos.foundation_v2.arithmetic import (
 )
 from logos.foundation_v2.arithmetic_compact import _integer_declarations
 from logos.foundation_v2.arithmetic_compact import _int_literal as _compact_int
-from logos.foundation_v2.arithmetic_order import _order_declarations
+from logos.foundation_v2.arithmetic_order import _logic_order_declarations, _order_declarations
 from logos.foundation_v2.sequence import _SEQ, _seq_literal, _sequence_declarations
 
 
@@ -86,11 +86,9 @@ def test_sequence_length(tmp_path):
 
 def test_integer_reflexivity_is_universal(tmp_path):
     from logos.foundation_v2.arithmetic import _lambda, _pi
-    from logos.foundation_v2.arithmetic_compact import _compact_add_declarations, _compact_declarations, _compact_step_declarations
-    from logos.foundation_v2.arithmetic_order import _order_declarations
 
     _replay(
-        tmp_path, _compact_declarations() + _compact_step_declarations() + _compact_add_declarations() + _order_declarations(),
+        tmp_path, _sequence_prelude("le_refl"),
         _theorem(
             "Test.result", _pi(_INT, lambda a: _app("Int.le", a, a)),
             _lambda(_INT, lambda a: _app("le_refl", a)),
@@ -209,5 +207,65 @@ def test_sorted_elimination_for_arbitrary_integer_sequences(tmp_path):
     expected_type = _pi(_SEQ, lambda xs: _pi(
         _INT, lambda i: _pi(_INT, lambda j: claim(xs, i, j)),
     ))
+    assert target["type"] == expected_type
+    _replay(tmp_path, declarations[:-1], target)
+
+
+def _logic_fixture():
+    """The common Prelude's wire contract, without importing a sibling branch."""
+    from logos.foundation_v2.arithmetic import _universe
+
+    def var(index):
+        return {"tag": "var", "index": index}
+
+    def family(identifier, parameters, indices, constructors, eliminate=True):
+        block = _inductive(identifier, constructors, indices=indices, eliminators=())
+        block["parameters"] = parameters
+        if eliminate:
+            block["eliminators"] = [{"id": f"{identifier}.elim.0", "sort": 0}]
+        return block
+
+    return [
+        family("logic.False", [], [], []),
+        family(
+            "logic.Or.0.0", [_universe()] * 2, [],
+            [("logic.Or.0.0.left", (var(1),), ()), ("logic.Or.0.0.right", (var(0),), ())],
+            eliminate=False,
+        ),
+        family(
+            "logic.Eq.0", [_universe(), var(0)], [var(1)],
+            [("logic.Eq.0.refl", (), (var(0),))],
+        ),
+    ]
+
+
+@pytest.mark.parametrize("law", ["lt_to_le", "lt_dne", "lt_decidable", "lt_irrefl", "eq_symm"])
+def test_universal_order_and_equality_laws(tmp_path, law):
+    from logos.foundation_v2.arithmetic import _global, _pi
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+
+    def claim(a, b):
+        lt = _app("Int.lt", a, b)
+        le = _app("Int.le", a, b)
+        false = _global("logic.False")
+        not_lt = _pi(lt, lambda _: false)
+        if law == "lt_to_le":
+            return _pi(lt, lambda _: le)
+        if law == "lt_dne":
+            return _pi(_pi(not_lt, lambda _: false), lambda _: lt)
+        if law == "lt_decidable":
+            return _app("logic.Or.0.0", lt, not_lt)
+        return _pi(_app("logic.Eq.0", _INT, a, b), lambda _: _app("logic.Eq.0", _INT, b, a))
+
+    declarations = _required_declarations(
+        _logic_fixture() + _integer_declarations() + _order_declarations()
+        + _logic_order_declarations() + _equality_declarations(),
+        [law],
+    )
+    target = declarations[-1]
+    assert target["id"] == law
+    expected_type = _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b)))
+    if law == "lt_irrefl":
+        expected_type = _pi(_INT, lambda a: _pi(_app("Int.lt", a, a), lambda _: _global("logic.False")))
     assert target["type"] == expected_type
     _replay(tmp_path, declarations[:-1], target)

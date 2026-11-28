@@ -71,25 +71,22 @@ def _compare_magnitude(a, b):
     )
 
 
-def _int_order(a, b, *, strict):
-    def compare(x, y):
-        return _ordering_cases(
-            _U0, _UNIT, _EMPTY if strict else _UNIT, _EMPTY,
-            _app("Magnitude.compare", x, y), sort=1,
-        )
-
-    return _app(
-        "Int.rec1", _lambda(_INT, lambda _: _U0),
-        _lambda(_MAGNITUDE, lambda x: _app(
-            "Int.rec1", _lambda(_INT, lambda _: _U0),
-            _lambda(_MAGNITUDE, lambda y: compare(x, y)), _lambda(_MAGNITUDE, lambda _: _EMPTY), b,
-        )),
-        _lambda(_MAGNITUDE, lambda x: _app(
-            "Int.rec1", _lambda(_INT, lambda _: _U0),
-            _lambda(_MAGNITUDE, lambda _: _UNIT), _lambda(_MAGNITUDE, lambda y: compare(y, x)), b,
-        )),
+def _compare_int(a, b):
+    return _int_cases(
+        _CMP,
+        lambda x: _int_cases(
+            _CMP, lambda y: _app("Magnitude.compare", x, y), lambda _: _GT, b,
+        ),
+        lambda x: _int_cases(
+            _CMP, lambda _: _LT, lambda y: _app("Magnitude.compare", y, x), b,
+        ),
         a,
     )
+
+
+def _int_order(a, b, *, strict):
+    accept = _accept_lt if strict else _accept_le
+    return accept(_app("Int.compare", a, b))
 
 
 def _int_le(a, b):
@@ -202,6 +199,7 @@ def _order_declarations():
         _curried_definition("Digit.compare", (_DIGIT, _DIGIT), _CMP, _compare_digits),
         _curried_definition("Positive.compare", (_POSITIVE, _POSITIVE), _CMP, _compare_positive),
         _curried_definition("Magnitude.compare", (_MAGNITUDE, _MAGNITUDE), _CMP, _compare_magnitude),
+        _curried_definition("Int.compare", (_INT, _INT), _CMP, _compare_int),
         _curried_definition("Int.le", (_INT, _INT), _U0, lambda a, b: _int_order(a, b, strict=False)),
         _curried_definition("Int.lt", (_INT, _INT), _U0, lambda a, b: _int_order(a, b, strict=True)),
         _lex_le(),
@@ -210,4 +208,182 @@ def _order_declarations():
         _le_refl_magnitude(),
         _le_refl(),
         _zero_le_nonnegative(),
+        *_lt_to_le(),
     ]
+
+
+def _lift_comparison_law(identifier, math_claim, comparison_lemma):
+    return _theorem(
+        identifier, _pi(_INT, lambda a: _pi(_INT, lambda b: math_claim(a, b))),
+        _lambda(_INT, lambda a: _lambda(
+            _INT, lambda b: _app(comparison_lemma, _app("Int.compare", a, b)),
+        )),
+    )
+
+
+def _lt_to_le():
+    def claim(c):
+        return _pi(_accept_lt(c), lambda _: _accept_le(c))
+
+    lemma = _theorem(
+        "Order.ltToLe", _pi(_CMP, claim),
+        _lambda(_CMP, lambda c: _app(
+            "Order.comparison.rec0", _lambda(_CMP, claim),
+            _lambda(_UNIT, lambda proof: proof),
+            _lambda(_EMPTY, lambda _: _TT),
+            _lambda(_EMPTY, lambda proof: proof),
+            c,
+        )),
+    )
+    law = _lift_comparison_law(
+        "lt_to_le", lambda a, b: _pi(_int_lt(a, b), lambda _: _int_le(a, b)), "Order.ltToLe",
+    )
+    return [lemma, law]
+
+
+_FALSE = _global("logic.False")
+_OR = "logic.Or.0.0"
+
+
+def _not(type_):
+    return _pi(type_, lambda _: _FALSE)
+
+
+def _or(a, b):
+    return _app(_OR, a, b)
+
+
+def _lt_dne():
+    def claim(c):
+        return _pi(_not(_not(_accept_lt(c))), lambda _: _accept_lt(c))
+
+    def refute(double_negation):
+        return _app(
+            "logic.False.elim.0", _lambda(_FALSE, lambda _: _EMPTY),
+            _app(double_negation, _lambda(_EMPTY, lambda empty: _absurd(_FALSE, empty))),
+        )
+
+    lemma = _theorem(
+        "Order.ltDne", _pi(_CMP, claim),
+        _lambda(_CMP, lambda c: _app(
+            "Order.comparison.rec0", _lambda(_CMP, claim),
+            _lambda(_not(_not(_UNIT)), lambda _: _TT),
+            _lambda(_not(_not(_EMPTY)), refute),
+            _lambda(_not(_not(_EMPTY)), refute), c,
+        )),
+    )
+    law = _lift_comparison_law(
+        "lt_dne", lambda a, b: _pi(_not(_not(_int_lt(a, b))), lambda _: _int_lt(a, b)),
+        "Order.ltDne",
+    )
+    return [lemma, law]
+
+
+def _lt_decidable():
+    def claim(c):
+        return _or(_accept_lt(c), _not(_accept_lt(c)))
+
+    false_branch = _app(
+        f"{_OR}.right", _EMPTY, _not(_EMPTY),
+        _lambda(_EMPTY, lambda empty: _absurd(_FALSE, empty)),
+    )
+    lemma = _theorem(
+        "Order.ltDecidable", _pi(_CMP, claim),
+        _lambda(_CMP, lambda c: _app(
+            "Order.comparison.rec0", _lambda(_CMP, claim),
+            _app(f"{_OR}.left", _UNIT, _not(_UNIT), _TT),
+            false_branch, false_branch, c,
+        )),
+    )
+    law = _lift_comparison_law(
+        "lt_decidable", lambda a, b: _or(_int_lt(a, b), _not(_int_lt(a, b))),
+        "Order.ltDecidable",
+    )
+    return [lemma, law]
+
+
+def _logic_order_declarations():
+    """Require logic.False with elim.0 and logic.Or.0.0 from the shared Prelude."""
+    return [*_lt_dne(), *_lt_decidable(), *_irreflexivity()]
+
+
+def _lex_not_lt():
+    def claim(high):
+        return _pi(_CMP, lambda low: _pi(
+            _not(_accept_lt(high)), lambda _: _pi(
+                _not(_accept_lt(low)), lambda _: _not(_accept_lt(_app("Order.lex", high, low))),
+            ),
+        ))
+
+    def on_less(low):
+        return _lambda(_not(_UNIT), lambda no_high: _lambda(
+            _not(_accept_lt(low)), lambda _: no_high,
+        ))
+
+    def on_equal(low):
+        return _lambda(_not(_EMPTY), lambda _: _lambda(_not(_accept_lt(low)), lambda proof: proof))
+
+    def on_greater(low):
+        return _lambda(_not(_EMPTY), lambda no_high: _lambda(_not(_accept_lt(low)), lambda _: no_high))
+
+    return _theorem(
+        "Order.lexNotLt", _pi(_CMP, claim),
+        _lambda(_CMP, lambda high: _app(
+            "Order.comparison.rec0", _lambda(_CMP, claim),
+            _lambda(_CMP, on_less), _lambda(_CMP, on_equal), _lambda(_CMP, on_greater), high,
+        )),
+    )
+
+
+def _irreflexivity():
+    false_from_order = _lambda(_EMPTY, lambda bad: _absurd(_FALSE, bad))
+
+    def digit_claim(d):
+        return _not(_accept_lt(_app("Digit.compare", d, d)))
+
+    digit = _theorem(
+        "Digit.ltIrrefl", _pi(_DIGIT, digit_claim),
+        _lambda(_DIGIT, lambda d: _app(
+            "Digit.rec0", _lambda(_DIGIT, digit_claim), *([false_from_order] * 8), d,
+        )),
+    )
+
+    def positive_claim(p):
+        return _not(_accept_lt(_app("Positive.compare", p, p)))
+
+    def positive_step(low, high, ih):
+        return _app(
+            "Order.lexNotLt", _app("Positive.compare", high, high),
+            _app("Digit.compare", low, low), ih, _app("Digit.ltIrrefl", low),
+        )
+
+    positive = _theorem(
+        "Positive.ltIrrefl", _pi(_POSITIVE, positive_claim),
+        _lambda(_POSITIVE, lambda p: _positive_induct(
+            positive_claim, [false_from_order] * 7, positive_step, p,
+        )),
+    )
+
+    def magnitude_claim(m):
+        return _not(_accept_lt(_app("Magnitude.compare", m, m)))
+
+    magnitude_proof = _theorem(
+        "Magnitude.ltIrrefl", _pi(_MAGNITUDE, magnitude_claim),
+        _lambda(_MAGNITUDE, lambda m: _app(
+            "Magnitude.rec0", _lambda(_MAGNITUDE, magnitude_claim), false_from_order,
+            _lambda(_POSITIVE, lambda p: _app("Positive.ltIrrefl", p)), m,
+        )),
+    )
+
+    def integer_claim(a):
+        return _not(_int_lt(a, a))
+
+    magnitude_lemma = _lambda(_MAGNITUDE, lambda m: _app("Magnitude.ltIrrefl", m))
+    law = _theorem(
+        "lt_irrefl", _pi(_INT, integer_claim),
+        _lambda(_INT, lambda a: _app(
+            "Int.rec0", _lambda(_INT, integer_claim), magnitude_lemma, magnitude_lemma, a,
+        )),
+    )
+
+    return [_lex_not_lt(), digit, positive, magnitude_proof, law]
