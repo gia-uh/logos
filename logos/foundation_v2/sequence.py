@@ -350,6 +350,25 @@ def _sequence_concat_boundary_declarations():
             _lambda(_SEQ, lambda xs: _lambda(_SEQ, lambda ys: proof(xs, ys))),
         )
 
+    def slice_prefix(xs, ys):
+        return _app("Seq.slice", append(xs, ys), _int_literal(0), _app("Seq.len", xs))
+
+    def slice_prefix_claim(xs, ys):
+        return _eq(_SEQ, slice_prefix(xs, ys), xs)
+
+    def slice_prefix_proof(xs, ys):
+        joined = append(xs, ys)
+        at_zero = drop(joined, zero)
+        return _transport(
+            _SEQ, joined, at_zero,
+            _app("Seq.eqSymm", at_zero, joined, _app("Seq.dropZero", joined)),
+            lambda input_: _eq(_SEQ, take(input_, magnitude_length(xs)), xs),
+            _app("Seq.concatTakePrefix", xs, ys),
+        )
+
+    def symmetry(a, b):
+        return _arrow(_eq(_SEQ, a, b), _eq(_SEQ, b, a))
+
     return [
         zero_count("Seq.takeZero", take, lambda _: nil),
         zero_count("Seq.dropZero", drop, lambda xs: xs),
@@ -364,5 +383,18 @@ def _sequence_concat_boundary_declarations():
         boundary(
             "Seq.concatDropPrefix", _SEQ, drop, lambda _, ys: ys,
             lambda ys: _app("Seq.dropZero", ys), "Seq.dropConsSucc", lambda _, value: value,
+        ),
+        _theorem(
+            "Seq.eqSymm", _pi(_SEQ, lambda a: _pi(_SEQ, lambda b: symmetry(a, b))),
+            _lambda(_SEQ, lambda a: _lambda(_SEQ, lambda b: _lambda(
+                _eq(_SEQ, a, b), lambda equality: _transport(
+                    _SEQ, a, b, equality, lambda x: _eq(_SEQ, x, a), _refl(_SEQ, a),
+                ),
+            ))),
+        ),
+        _theorem(
+            "Seq.concatSlicePrefix",
+            _pi(_SEQ, lambda xs: _pi(_SEQ, lambda ys: slice_prefix_claim(xs, ys))),
+            _lambda(_SEQ, lambda xs: _lambda(_SEQ, lambda ys: slice_prefix_proof(xs, ys))),
         ),
     ]

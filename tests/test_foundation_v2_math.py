@@ -594,7 +594,7 @@ def test_sequence_cons_equations(tmp_path, identifier):
     _replay(tmp_path, declarations[:-1], declarations[-1])
 
 
-@pytest.mark.parametrize("identifier", ["Seq.concatNthBoundary", "Seq.concatTakePrefix", "Seq.concatDropPrefix"])
+@pytest.mark.parametrize("identifier", ["Seq.concatNthBoundary", "Seq.concatTakePrefix", "Seq.concatDropPrefix", "Seq.concatSlicePrefix"])
 def test_sequence_concat_boundary(tmp_path, identifier):
     from logos.foundation_v2.arithmetic_step import _step_declarations
     from logos.foundation_v2.sequence import _sequence_concat_boundary_declarations, _sequence_step_declarations
@@ -604,4 +604,18 @@ def test_sequence_concat_boundary(tmp_path, identifier):
         + _order_declarations() + _sequence_declarations() + _sequence_step_declarations()
         + _sequence_concat_boundary_declarations(), [identifier],
     )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_compact_comparator_returns_equal_on_signed_diagonal(tmp_path):
+    from logos.foundation_v2.arithmetic import _pi
+    from logos.foundation_v2.arithmetic_induction import _eq
+    from logos.foundation_v2.arithmetic_order import _CMP, _EQ
+    from logos.foundation_v2.arithmetic_order_soundness import _comparison_equations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _comparison_equations(), ["Int.compareSelf"],
+    )
+    assert declarations[-1]["type"] == _pi(_INT, lambda a: _eq(_CMP, _EQ, _app("Int.compare", a, a)))
     _replay(tmp_path, declarations[:-1], declarations[-1])
