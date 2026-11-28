@@ -4,7 +4,7 @@ import logos
 from logos import Int, Seq, chain, exists, forall, length, lit, nth
 from logos.domains.graph_theory import _edge, _linear_eq, _path_edges, _path_vertices, _rewrite, _vertex
 from logos.domains._numbering_update import (
-    _numbering_update_reads_other_value, _replace_entry,
+    _numbering_update_reads_new_value, _numbering_update_reads_other_value, _replace_entry,
 )
 from logos.sequence import _concat, _singleton
 from logos.domains._simple_paths import (
@@ -37,7 +37,7 @@ def _prove_previous_selection(p, mask, added, number, u):
     unchanged = p.apply(_numbering_update_reads_other_value, mask, added, number, u,
                         at_added.left(), at_added.right(), at_u.left(), at_u.right(),
                         different.result)
-    return _rewrite(p, p.symm(unchanged), selected, lambda value: lit(0) < value)
+    return _rewrite(p, p.symm(unchanged), selected, lambda value: lit(-1) < value)
 
 
 @logos.theorem
@@ -329,3 +329,42 @@ def _prove_prepend_simple_path(p, order, adjacency, path, u, v, w):
     distinct = p.apply(_prepend_path_distinct, path, w, old.right().right().right(), fresh)
     return p.and_intro(p.and_intro(nonempty, p.and_intro(first, last)),
                        p.and_intro(vertices, p.and_intro(edges, distinct)))
+
+
+@logos.theorem
+def _newly_selected_gets_number(mask: Seq, added: Int, number: Int):
+    return chain(_vertex(length(mask), added), lit(-1) < number,
+                 _selected(_replace_entry(mask, added, number), added))
+
+
+@_newly_selected_gets_number.proof
+def _prove_new_selection(p, mask, added, number):
+    valid = p.assume(_vertex(length(mask), added))
+    active = p.assume(lit(-1) < number)
+    assigned = p.apply(_numbering_update_reads_new_value, mask, added, number,
+                       valid.left(), valid.right())
+    return _rewrite(p, p.symm(assigned), active, lambda value: lit(-1) < value)
+
+
+@logos.theorem
+def _selected_path_survives_update(mask: Seq, path: Seq, added: Int, number: Int):
+    return chain(_vertex(length(mask), added), ~_selected(mask, added),
+                 _path_vertices(length(mask), path), _selected_along(mask, path),
+                 _selected_along(_replace_entry(mask, added, number), path))
+
+
+@_selected_path_survives_update.proof
+def _prove_selected_path_survives_update(p, mask, path, added, number):
+    valid_added = p.assume(_vertex(length(mask), added))
+    outside = p.assume(~_selected(mask, added))
+    vertices = p.assume(_path_vertices(length(mask), path))
+    selected = p.assume(_selected_along(mask, path))
+    with p.fix("k") as fixed:
+        k = fixed.variable
+        lower = p.assume(lit(0) <= k)
+        upper = p.assume(k < length(path))
+        vertex = p.apply(vertices, k, lower, upper)
+        included = p.apply(selected, k, lower, upper)
+        fixed.finish(p.apply(_previously_selected_stays_selected, mask, added, number,
+                             nth(path, k), valid_added, vertex, outside, included))
+    return fixed.result

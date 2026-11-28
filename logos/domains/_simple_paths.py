@@ -202,7 +202,7 @@ def _prove_new_vertex_cannot_join_both_ends(p, order, adjacency, path, v):
 
 
 def _selected(mask, u):
-    return lit(0) < nth(mask, u)
+    return lit(-1) < nth(mask, u)
 
 
 def _outside_on_path(path, mask, k):
