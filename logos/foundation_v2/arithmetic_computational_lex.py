@@ -2,26 +2,30 @@
 
 ``Order.chain p q r`` records the comparison triples a total order admits:
 either the middle and result signs are forced by the first two, or the first
-two have opposite signs and the third is free. The kernel of this module is
-``Order.lexChain``: a chain in the high component and a chain in the low
-component induce a chain in the lexicographic product, so the three products
-are related through ``Order.lex`` rather than through three unrelated tags.
+two have opposite signs and the third is free. ``Order.lexChain`` composes a
+chain in the high component with a chain in the low component into a chain of
+the lexicographic products, and ``Order.chainCongr`` transports a chain across
+three equalities of arbitrary comparison values. ``Positive.compareMoreMoreChain``
+instantiates the kernel at the one-step ``more``/``more`` unfold, so
+``compare a b``, ``compare b c`` and ``compare a c`` are related for the same
+triple.
 
-``Positive.compareMoreMoreChain`` instantiates that kernel at the one-step
-``more``/``more`` unfold: it relates ``compare a b``, ``compare b c`` and
-``compare a c`` for a triple of constructed positives, given the chain of the
-high parts and the chain of the low digits. It is conditional by design. The
-digit chain itself is not proved here: the direct triple-table encoding was
-metered past the frozen 250,000 work budget (artifact ``compare-chain-digit``
-in the review notes), so the remaining rung stays open rather than assumed.
+``Digit.compareChain`` reaches the digit rung without a 512-way table. Each
+radix-8 digit is projected to three ``Order.bit`` values, the two-argument
+equation against the production ``Digit.compare`` is certified once over 8×8
+cases (``Digit.compareEqBits``), and boolean comparison transitivity takes the
+eight triples ``Order.bit.compareChain``. ``Order.bitsCompareChain`` then
+composes the three bit chains twice through ``Order.lexChain``.
 
-Measured with the frozen checker (SHA-256 ``9a6f0cd7…``): ``Order.lexChain``
-and ``Positive.compareMoreMoreChain`` replay under ``--strict`` with an empty
-assumption list. Neither is wired into ``_logic_order_declarations``.
+Measured with the frozen checker (SHA-256 ``9a6f0cd7…``): every theorem here
+replays under ``--strict`` with an empty assumption list, and the whole
+``Digit.compareChain`` dependency artifact stays under 250,000 work units.
+Nothing is wired into ``_logic_order_declarations``.
 """
 
-from .arithmetic import _app, _arrow, _inductive, _lambda, _pi, _theorem
+from .arithmetic import _app, _arrow, _definition, _global, _inductive, _lambda, _pi, _theorem
 from .arithmetic_compact import _DIGIT, _POSITIVE, _digit
+from .arithmetic_induction import _eq, _refl, _transport
 from .arithmetic_order import _CMP, _EQ, _GT, _LT
 
 _CHAIN_TRIPLES = (
@@ -45,6 +49,21 @@ _CHAIN_NAME = {
     for name, (left, middle, right) in _CHAIN_TRIPLES
 }
 
+_BIT = _global("Order.bit")
+_BIT_FALSE = _global("Order.bit.false")
+_BIT_TRUE = _global("Order.bit.true")
+_BITS = (_BIT_FALSE, _BIT_TRUE)
+_CMP_OF = {"lt": _LT, "eq": _EQ, "gt": _GT}
+
+
+def _nested(builder, domains, body):
+    def build(position, arguments):
+        if position == len(domains):
+            return body(*arguments)
+        return builder(domains[position], lambda bound: build(position + 1, arguments + [bound]))
+
+    return build(0, [])
+
 
 def _chain(p, q, r):
     return _app("Order.chain", p, q, r)
@@ -54,20 +73,12 @@ def _lex(p, q):
     return _app("Order.lex", p, q)
 
 
-def _product_constructor(p, q, r, low_p, low_q, low_r):
-    def choose(high, low):
-        if high["id"] == "Order.less":
-            return _LT
-        if high["id"] == "Order.greater":
-            return _GT
-        return low
+def _sign(x, y):
+    return "lt" if x < y else ("gt" if x > y else "eq")
 
-    key = (
-        choose(p, low_p)["id"],
-        choose(q, low_q)["id"],
-        choose(r, low_r)["id"],
-    )
-    return _app(_CHAIN_NAME[key])
+
+def _name(left, middle, right):
+    return _app(_CHAIN_NAME[(left["id"], middle["id"], right["id"])])
 
 
 def _chain_inductive():
@@ -79,7 +90,11 @@ def _chain_inductive():
 
 
 def _lex_chain():
-    """chain p q r -> chain l1 l2 l3 -> chain (lex p l1) (lex q l2) (lex r l3)."""
+    """chain p q r -> chain l1 l2 l3 -> chain (lex p l1) (lex q l2) (lex r l3).
+
+    Only the two-equal case reads the low chain. When a high comparison is
+    decided, the product is decided too, so the low chain is not unfolded.
+    """
 
     def claim(p, q, r):
         return _pi(_CMP, lambda l1: _pi(_CMP, lambda l2: _pi(_CMP, lambda l3: _arrow(
@@ -87,24 +102,33 @@ def _lex_chain():
             _chain(_lex(p, l1), _lex(q, l2), _lex(r, l3)),
         ))))
 
-    def low_body(p, q, r, low_1, low_2, low_3, low):
-        motive = _lambda(_CMP, lambda l1: _lambda(_CMP, lambda l2: _lambda(_CMP, lambda l3:
-            _lambda(_chain(l1, l2, l3), lambda _: _chain(
-                _lex(p, l1), _lex(q, l2), _lex(r, l3))))))
-        methods = [
-            _product_constructor(p, q, r, l1, l2, l3)
-            for _, (l1, l2, l3) in _CHAIN_TRIPLES
-        ]
-        return _app("Order.chain.rec0", motive, *methods, low_1, low_2, low_3, low)
+    def side(p, q, r, low_1, low_2, low_3, low):
+        if q["id"] != "Order.equal":
+            if p["id"] != "Order.equal":
+                if r["id"] != "Order.equal":
+                    return _name(p, q, r)
+                motive = _lambda(_CMP, lambda x: _chain(p, q, x))
+                return _app("Order.comparison.rec0", motive,
+                            *[_name(p, q, x) for x in (_LT, _EQ, _GT)], low_3)
+            # p equal, q decided: the result follows q, and only the first low value is free
+            motive = _lambda(_CMP, lambda x: _chain(x, q, q))
+            return _app("Order.comparison.rec0", motive,
+                        *[_name(x, q, q) for x in (_LT, _EQ, _GT)], low_1)
+        if p["id"] == "Order.equal":
+            return low
+        # q equal, p decided: only the middle low value is free
+        motive = _lambda(_CMP, lambda x: _chain(p, x, p))
+        return _app("Order.comparison.rec0", motive,
+                    *[_name(p, x, p) for x in (_LT, _EQ, _GT)], low_2)
 
     def high_method(p, q, r):
         return _lambda(_CMP, lambda l1: _lambda(_CMP, lambda l2: _lambda(_CMP, lambda l3:
-            _lambda(_chain(l1, l2, l3), lambda low: low_body(p, q, r, l1, l2, l3, low)))))
+            _lambda(_chain(l1, l2, l3), lambda low: side(p, q, r, l1, l2, l3, low)))))
 
     def proof(p, q, r, high):
         motive = _lambda(_CMP, lambda pp: _lambda(_CMP, lambda qq: _lambda(_CMP, lambda rr:
             _lambda(_chain(pp, qq, rr), lambda _: claim(pp, qq, rr)))))
-        methods = [high_method(p, q, r) for _, (p, q, r) in _CHAIN_TRIPLES]
+        methods = [high_method(p0, q0, r0) for _, (p0, q0, r0) in _CHAIN_TRIPLES]
         return _app("Order.chain.rec0", motive, *methods, p, q, r, high)
 
     return _theorem(
@@ -168,9 +192,237 @@ def _more_more_chain():
     )
 
 
+def _bit_inductive():
+    return _inductive(
+        "Order.bit",
+        [("Order.bit.false", (), ()), ("Order.bit.true", (), ())],
+        eliminators=(0,),
+    )
+
+
+def _bit_cases(result, on_false, on_true, value):
+    return _app("Order.bit.rec0", _lambda(_BIT, lambda _: result), on_false, on_true, value)
+
+
+def _bit_elim(motive, on_false, on_true, value):
+    return _app("Order.bit.rec0", _lambda(_BIT, motive), on_false, on_true, value)
+
+
+def _bit_compare(a, b):
+    return _app("Order.bit.compare", a, b)
+
+
+def _bit_compare_definition():
+    body = _lambda(_BIT, lambda a: _lambda(_BIT, lambda b: _bit_cases(
+        _CMP, _bit_cases(_CMP, _EQ, _LT, b), _bit_cases(_CMP, _GT, _EQ, b), a)))
+    return _definition("Order.bit.compare", _pi(_BIT, lambda a: _pi(_BIT, lambda b: _CMP)), body)
+
+
+def _bit_chain():
+    """Boolean comparison transitivity: the eight triples."""
+
+    def ch(x, y, z):
+        return _chain(_bit_compare(x, y), _bit_compare(y, z), _bit_compare(x, z))
+
+    def leaf(a, b, c):
+        return _name(_CMP_OF[_sign(a, b)], _CMP_OF[_sign(b, c)], _CMP_OF[_sign(a, c)])
+
+    def case_z(a, b):
+        return _lambda(_BIT, lambda z: _bit_elim(
+            lambda zz: ch(_BITS[a], _BITS[b], zz),
+            *[leaf(a, b, c) for c in (0, 1)], z))
+
+    def case_y(a):
+        return _lambda(_BIT, lambda y: _bit_elim(
+            lambda yy: _pi(_BIT, lambda z: ch(_BITS[a], yy, z)),
+            *[case_z(a, b) for b in (0, 1)], y))
+
+    motive = lambda x: _pi(_BIT, lambda y: _pi(_BIT, lambda z: ch(x, y, z)))
+    return _theorem(
+        "Order.bit.compareChain",
+        _pi(_BIT, motive),
+        _lambda(_BIT, lambda x: _bit_elim(motive, *[case_y(a) for a in (0, 1)], x)),
+    )
+
+
+def _bit_projection(name, shift):
+    return _definition(
+        name, _arrow(_DIGIT, _BIT),
+        _lambda(_DIGIT, lambda d: _app(
+            "Digit.rec0", _lambda(_DIGIT, lambda _: _BIT),
+            *[_BITS[(value >> shift) & 1] for value in range(8)], d)),
+    )
+
+
+def _bits_compare(a2, a1, a0, b2, b1, b0):
+    return _app("Order.bitsCompare", a2, a1, a0, b2, b1, b0)
+
+
+def _bits_compare_definition():
+    def term(b2, b1, b0, c2, c1, c0):
+        return _lex(_bit_compare(b2, c2), _lex(_bit_compare(b1, c1), _bit_compare(b0, c0)))
+
+    domains = [_BIT] * 6
+    return _definition(
+        "Order.bitsCompare",
+        _nested(_pi, domains, lambda *_: _CMP),
+        _nested(_lambda, domains, term),
+    )
+
+
+def _bits_chain():
+    """The three bit chains compose through ``Order.lexChain`` twice."""
+
+    def claim(x2, x1, x0, y2, y1, y0, z2, z1, z0):
+        return _chain(
+            _bits_compare(x2, x1, x0, y2, y1, y0),
+            _bits_compare(y2, y1, y0, z2, z1, z0),
+            _bits_compare(x2, x1, x0, z2, z1, z0),
+        )
+
+    def proof(x2, x1, x0, y2, y1, y0, z2, z1, z0):
+        pair = _app(
+            "Order.lexChain",
+            _bit_compare(x1, y1), _bit_compare(y1, z1), _bit_compare(x1, z1),
+            _app("Order.bit.compareChain", x1, y1, z1),
+            _bit_compare(x0, y0), _bit_compare(y0, z0), _bit_compare(x0, z0),
+            _app("Order.bit.compareChain", x0, y0, z0),
+        )
+        return _app(
+            "Order.lexChain",
+            _bit_compare(x2, y2), _bit_compare(y2, z2), _bit_compare(x2, z2),
+            _app("Order.bit.compareChain", x2, y2, z2),
+            _lex(_bit_compare(x1, y1), _bit_compare(x0, y0)),
+            _lex(_bit_compare(y1, z1), _bit_compare(y0, z0)),
+            _lex(_bit_compare(x1, z1), _bit_compare(x0, z0)),
+            pair,
+        )
+
+    domains = [_BIT] * 9
+    return _theorem(
+        "Order.bitsCompareChain",
+        _nested(_pi, domains, claim),
+        _nested(_lambda, domains, proof),
+    )
+
+
+def _symm(a, b, path):
+    return _app(
+        "logic.Eq.0.elim.0", _CMP, a,
+        _lambda(_CMP, lambda x: _lambda(_eq(_CMP, a, x), lambda _: _eq(_CMP, x, a))),
+        _refl(_CMP, a), b, path,
+    )
+
+
+def _chain_congruence():
+    """Transport a chain across three equalities of arbitrary comparisons."""
+
+    def claim(p, pp, q, qq, r, rr):
+        return _arrow(
+            _eq(_CMP, p, pp),
+            _arrow(_eq(_CMP, q, qq), _arrow(
+                _eq(_CMP, r, rr), _arrow(_chain(p, q, r), _chain(pp, qq, rr)))),
+        )
+
+    def proof(p, pp, q, qq, r, rr):
+        return _lambda(_eq(_CMP, p, pp), lambda first: _lambda(_eq(_CMP, q, qq), lambda second:
+            _lambda(_eq(_CMP, r, rr), lambda third: _lambda(_chain(p, q, r), lambda value:
+                _transport(
+                    _CMP, r, rr, third, lambda x: _chain(pp, qq, x),
+                    _transport(
+                        _CMP, q, qq, second, lambda x: _chain(pp, x, r),
+                        _transport(_CMP, p, pp, first, lambda x: _chain(x, q, r), value),
+                    ),
+                )))))
+
+    return _theorem(
+        "Order.chainCongr",
+        _nested(_pi, [_CMP] * 6, claim),
+        _nested(_lambda, [_CMP] * 6, proof),
+    )
+
+
+def _digit_compare_eq_bits():
+    """``Digit.compare`` equals the three-bit comparison, once over 8×8 cases."""
+
+    def lhs(x, y):
+        return _digit_compare(x, y)
+
+    def rhs(x, y):
+        return _bits_compare(
+            _app("Order.digitBit2", x), _app("Order.digitBit1", x), _app("Order.digitBit0", x),
+            _app("Order.digitBit2", y), _app("Order.digitBit1", y), _app("Order.digitBit0", y),
+        )
+
+    def claim(x, y):
+        return _eq(_CMP, lhs(x, y), rhs(x, y))
+
+    def case_y(a):
+        return _lambda(_DIGIT, lambda y: _app(
+            "Digit.rec0", _lambda(_DIGIT, lambda yy: claim(_digit(a), yy)),
+            *[_refl(_CMP, _CMP_OF[_sign(a, b)]) for b in range(8)], y))
+
+    return _theorem(
+        "Digit.compareEqBits",
+        _pi(_DIGIT, lambda x: _pi(_DIGIT, lambda y: claim(x, y))),
+        _lambda(_DIGIT, lambda x: _app(
+            "Digit.rec0", _lambda(_DIGIT, lambda xx: _pi(_DIGIT, lambda y: claim(xx, y))),
+            *[case_y(a) for a in range(8)], x)),
+    )
+
+
+def _digit_chain():
+    """Digit comparison transitivity, transported from the bit chain."""
+
+    def d(x, y):
+        return _digit_compare(x, y)
+
+    def bits(x, y):
+        return _bits_compare(
+            _app("Order.digitBit2", x), _app("Order.digitBit1", x), _app("Order.digitBit0", x),
+            _app("Order.digitBit2", y), _app("Order.digitBit1", y), _app("Order.digitBit0", y),
+        )
+
+    def claim(x, y, z):
+        return _chain(d(x, y), d(y, z), d(x, z))
+
+    def proof(x, y, z):
+        value = _app(
+            "Order.bitsCompareChain",
+            _app("Order.digitBit2", x), _app("Order.digitBit1", x), _app("Order.digitBit0", x),
+            _app("Order.digitBit2", y), _app("Order.digitBit1", y), _app("Order.digitBit0", y),
+            _app("Order.digitBit2", z), _app("Order.digitBit1", z), _app("Order.digitBit0", z),
+        )
+        return _app(
+            "Order.chainCongr",
+            bits(x, y), d(x, y), bits(y, z), d(y, z), bits(x, z), d(x, z),
+            _symm(d(x, y), bits(x, y), _app("Digit.compareEqBits", x, y)),
+            _symm(d(y, z), bits(y, z), _app("Digit.compareEqBits", y, z)),
+            _symm(d(x, z), bits(x, z), _app("Digit.compareEqBits", x, z)),
+            value,
+        )
+
+    return _theorem(
+        "Digit.compareChain",
+        _nested(_pi, [_DIGIT] * 3, claim),
+        _nested(_lambda, [_DIGIT] * 3, proof),
+    )
+
+
 def _declarations():
     return [
         _chain_inductive(),
         _lex_chain(),
         _more_more_chain(),
+        _bit_inductive(),
+        _bit_compare_definition(),
+        _bit_chain(),
+        _bit_projection("Order.digitBit2", 2),
+        _bit_projection("Order.digitBit1", 1),
+        _bit_projection("Order.digitBit0", 0),
+        _bits_compare_definition(),
+        _bits_chain(),
+        _chain_congruence(),
+        _digit_compare_eq_bits(),
+        _digit_chain(),
     ]
