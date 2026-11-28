@@ -89,19 +89,10 @@ _NAT = _global("Nat")
 _INT = _global("Int")
 _ZERO = _global("Nat.zero")
 _NAT_BINARY = _arrow(_NAT, _arrow(_NAT, _NAT))
-_INT_BINARY = _arrow(_INT, _arrow(_INT, _INT))
 
 
 def _succ(n):
     return _app("Nat.succ", n)
-
-
-def _nonneg(n):
-    return _app("Int.nonneg", n)
-
-
-def _negative(n):
-    return _app("Int.negSucc", n)
 
 
 def _nat_literal(value):
@@ -112,9 +103,9 @@ def _nat_literal(value):
 
 
 def _int_literal(value):
-    if value < 0:
-        return _negative(_nat_literal(-value - 1))
-    return _nonneg(_nat_literal(value))
+    from .arithmetic_compact import _int_literal as compact_literal
+
+    return compact_literal(value)
 
 
 def _nat_rec(result, zero, step, n):
@@ -124,13 +115,6 @@ def _nat_rec(result, zero, step, n):
 def _nat_cases(result, zero, successor, n):
     return _nat_rec(
         result, zero, _lambda(_NAT, lambda k: _lambda(result, lambda _: successor(k))), n
-    )
-
-
-def _int_cases(result, positive, negative, value):
-    return _app(
-        "Int.rec0", _lambda(_INT, lambda _: result),
-        _lambda(_NAT, positive), _lambda(_NAT, negative), value,
     )
 
 
@@ -148,119 +132,6 @@ def _nat_mul(a, b):
     )
 
 
-def _difference_step(a, previous):
-    return _lambda(
-        _NAT, lambda b: _nat_cases(_INT, _nonneg(_succ(a)), lambda k: _app(previous, k), b)
-    )
-
-
-def _difference(a, b):
-    """Compute the canonical signed difference of two natural numbers."""
-    return _app(
-        _nat_rec(
-            _arrow(_NAT, _INT),
-            _lambda(_NAT, lambda m: _nat_cases(_INT, _nonneg(_ZERO), _negative, m)),
-            _lambda(_NAT, lambda n: _lambda(_arrow(_NAT, _INT), lambda ih: _difference_step(n, ih))),
-            a,
-        ),
-        b,
-    )
-
-
-def _int_neg(x):
-    return _int_cases(
-        _INT,
-        lambda a: _nat_cases(_INT, _nonneg(_ZERO), _negative, a),
-        lambda a: _nonneg(_succ(a)),
-        x,
-    )
-
-
-def _int_add(x, y):
-    return _int_cases(
-        _INT,
-        lambda a: _int_cases(
-            _INT,
-            lambda b: _nonneg(_app("Nat.add", a, b)),
-            lambda b: _app("Int.difference", a, _succ(b)),
-            y,
-        ),
-        lambda a: _int_cases(
-            _INT,
-            lambda b: _app("Int.difference", b, _succ(a)),
-            lambda b: _negative(_succ(_app("Nat.add", a, b))),
-            y,
-        ),
-        x,
-    )
-
-
-def _int_mul(x, y):
-    return _int_cases(
-        _INT,
-        lambda a: _int_cases(
-            _INT,
-            lambda b: _nonneg(_app("Nat.mul", a, b)),
-            lambda b: _app("Int.neg", _nonneg(_app("Nat.mul", a, _succ(b)))),
-            y,
-        ),
-        lambda a: _int_cases(
-            _INT,
-            lambda b: _app("Int.neg", _nonneg(_app("Nat.mul", _succ(a), b))),
-            lambda b: _nonneg(_app("Nat.mul", _succ(a), _succ(b))),
-            y,
-        ),
-        x,
-    )
-
-
-def _divide_positive(n, divisor_predecessor):
-    """Count complete blocks of size succ(divisor_predecessor) in n."""
-    countdown_type = _arrow(_NAT, _NAT)
-    count = _nat_rec(
-        countdown_type,
-        _lambda(_NAT, lambda _: _ZERO),
-        _lambda(_NAT, lambda _: _lambda(
-            countdown_type, lambda previous: _lambda(
-                _NAT, lambda remaining: _nat_cases(
-                    _NAT, _succ(_app(previous, divisor_predecessor)),
-                    lambda k: _app(previous, k), remaining,
-                )
-            )
-        )),
-        n,
-    )
-    return _app(count, divisor_predecessor)
-
-
-def _int_div(x, y):
-    # The wire operation is total. Source translation must still reject a
-    # literal zero divisor and establish nonzero divisors for program VCs.
-    # Opposite signs use ceil(n/d) = 1 + floor((n-1)/d) for n > 0.
-    return _int_cases(
-        _INT,
-        lambda a: _int_cases(
-            _INT,
-            lambda b: _nat_cases(
-                _INT, _nonneg(_ZERO), lambda d: _nonneg(_app("Nat.divPos", a, d)), b,
-            ),
-            lambda d: _nat_cases(
-                _INT, _nonneg(_ZERO), lambda k: _negative(_app("Nat.divPos", k, d)), a,
-            ),
-            y,
-        ),
-        lambda a: _int_cases(
-            _INT,
-            lambda b: _nat_cases(
-                _INT, _nonneg(_ZERO), lambda d: _negative(_app("Nat.divPos", a, d)), b,
-            ),
-            lambda d: _nonneg(_app("Nat.divPos", _succ(a), d)),
-            y,
-        ),
-        x,
-    )
-
-
 def _binary(identifier, domain, type_, body):
     return _definition(
         identifier, type_,
@@ -269,22 +140,47 @@ def _binary(identifier, domain, type_, body):
 
 
 def _arithmetic_declarations():
+    from .arithmetic_compact import _integer_declarations
+
     return [
         _inductive("Nat", [
             ("Nat.zero", (), ()),
             ("Nat.succ", (_NAT,), ()),
         ], eliminators=(0, 1)),
-        _inductive("Int", [
-            ("Int.nonneg", (_NAT,), ()),
-            ("Int.negSucc", (_NAT,), ()),
-        ], eliminators=(0, 1)),
         _binary("Nat.add", _NAT, _NAT_BINARY, _nat_add),
         _binary("Nat.mul", _NAT, _NAT_BINARY, _nat_mul),
-        _binary("Nat.divPos", _NAT, _NAT_BINARY, _divide_positive),
-        _binary("Int.difference", _NAT, _arrow(_NAT, _arrow(_NAT, _INT)), _difference),
-        _definition("Int.neg", _arrow(_INT, _INT), _lambda(_INT, _int_neg)),
-        _binary("Int.add", _INT, _INT_BINARY, _int_add),
-        _binary("Int.sub", _INT, _INT_BINARY, lambda a, b: _app("Int.add", a, _app("Int.neg", b))),
-        _binary("Int.mul", _INT, _INT_BINARY, _int_mul),
-        _binary("Int.div", _INT, _INT_BINARY, _int_div),
+        *_integer_declarations(),
     ]
+
+
+def _required_declarations(declarations, roots):
+    """Keep the declaration blocks that supply the named roots and their references."""
+    owners = {}
+    for declaration in declarations:
+        owners[declaration["id"]] = declaration
+        for member in declaration.get("constructors", []) + declaration.get("eliminators", []):
+            owners[member["id"]] = declaration
+
+    def globals_in(value):
+        if isinstance(value, dict):
+            if value.get("tag") == "global":
+                yield value["id"]
+            else:
+                for item in value.values():
+                    yield from globals_in(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from globals_in(item)
+
+    needed = set()
+    pending = list(roots)
+    while pending:
+        name = pending.pop()
+        if name not in owners:
+            continue  # Shared logic declarations may be supplied by the caller.
+        declaration = owners[name]
+        owner = declaration["id"]
+        if owner not in needed:
+            needed.add(owner)
+            pending.extend(globals_in(declaration))
+    return [declaration for declaration in declarations if declaration["id"] in needed]

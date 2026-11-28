@@ -8,9 +8,12 @@ import subprocess
 import pytest
 
 from logos.foundation_v2.arithmetic import (
-    _INT, _app, _arithmetic_declarations, _inductive, _int_literal, _theorem,
+    _INT, _app, _inductive, _int_literal, _required_declarations, _theorem,
 )
-from logos.foundation_v2.sequence import _seq_literal, _sequence_declarations
+from logos.foundation_v2.arithmetic_compact import _integer_declarations
+from logos.foundation_v2.arithmetic_compact import _int_literal as _compact_int
+from logos.foundation_v2.arithmetic_order import _order_declarations
+from logos.foundation_v2.sequence import _SEQ, _seq_literal, _sequence_declarations
 
 
 def _replay(tmp_path, declarations, target, *, expected_exit=0):
@@ -60,45 +63,34 @@ def _int_conversion(tmp_path, declarations, expression, expected, *, literal=_in
     )
 
 
-@pytest.mark.parametrize("a,b", [(7, 3), (-7, 3), (7, -3), (-7, -3), (6, -3), (-6, 3), (0, -3), (1, -3)])
-def test_floor_division(tmp_path, a, b):
-    _int_conversion(
-        tmp_path, _arithmetic_declarations(),
-        _app("Int.div", _int_literal(a), _int_literal(b)), a // b,
-    )
-
-
-@pytest.mark.parametrize("operation", ["Int.add", "Int.sub", "Int.mul"])
-@pytest.mark.parametrize("a,b", [(2, 3), (-2, 3), (2, -3), (-2, -3), (0, -3)])
-def test_signed_arithmetic(tmp_path, operation, a, b):
-    expected = {"Int.add": a + b, "Int.sub": a - b, "Int.mul": a * b}
-    _int_conversion(
-        tmp_path, _arithmetic_declarations(),
-        _app(operation, _int_literal(a), _int_literal(b)), expected[operation],
+def _sequence_prelude(*roots):
+    return _required_declarations(
+        _integer_declarations() + _order_declarations() + _sequence_declarations(), roots,
     )
 
 
 @pytest.mark.parametrize("index,expected", [(0, -2), (1, 3), (2, 0), (-1, 0)])
 def test_sequence_read(tmp_path, index, expected):
     _int_conversion(
-        tmp_path, _arithmetic_declarations() + _sequence_declarations(),
-        _app("Seq.nth", _seq_literal([-2, 3]), _int_literal(index)), expected,
+        tmp_path, _sequence_prelude("Seq.nth"),
+        _app("Seq.nth", _seq_literal([-2, 3]), _compact_int(index)), expected, literal=_compact_int,
     )
 
 
 def test_sequence_length(tmp_path):
     _int_conversion(
-        tmp_path, _arithmetic_declarations() + _sequence_declarations(),
-        _app("Seq.len", _seq_literal([-2, 3])), 2,
+        tmp_path, _sequence_prelude("Seq.len"),
+        _app("Seq.len", _seq_literal([-2, 3])), 2, literal=_compact_int,
     )
 
 
 def test_integer_reflexivity_is_universal(tmp_path):
     from logos.foundation_v2.arithmetic import _lambda, _pi
+    from logos.foundation_v2.arithmetic_compact import _compact_add_declarations, _compact_declarations, _compact_step_declarations
     from logos.foundation_v2.arithmetic_order import _order_declarations
 
     _replay(
-        tmp_path, _arithmetic_declarations() + _order_declarations(),
+        tmp_path, _compact_declarations() + _compact_step_declarations() + _compact_add_declarations() + _order_declarations(),
         _theorem(
             "Test.result", _pi(_INT, lambda a: _app("Int.le", a, a)),
             _lambda(_INT, lambda a: _app("le_refl", a)),
@@ -161,3 +153,61 @@ def test_compact_signed_arithmetic(tmp_path, operation, calculate, a, b):
         tmp_path, _compact_declarations() + _compact_step_declarations() + _compact_add_declarations(),
         _app(operation, _int_literal(a), _int_literal(b)), calculate(a, b), literal=_int_literal,
     )
+
+
+@pytest.mark.parametrize("a,b", [(0, -3), (7, 3), (-7, 3), (7, -3), (-7, -3), (6, -3), (-6, 3), (1, -3), (169, 7), (-101, 19)])
+@pytest.mark.parametrize("operation,calculate", [("Int.mul", lambda a, b: a * b), ("Int.div", lambda a, b: a // b)])
+def test_compact_product_and_quotient(tmp_path, operation, calculate, a, b):
+    from logos.foundation_v2.arithmetic_compact import (
+        _compact_add_declarations, _compact_declarations, _compact_product_declarations,
+        _compact_step_declarations, _int_literal,
+    )
+
+    declarations = (
+        _compact_declarations() + _compact_step_declarations() +
+        _compact_add_declarations() + _compact_product_declarations()
+    )
+    _int_conversion(
+        tmp_path, declarations, _app(operation, _int_literal(a), _int_literal(b)),
+        calculate(a, b), literal=_int_literal,
+    )
+
+
+
+def test_sequence_length_is_nonnegative_for_every_sequence(tmp_path):
+    from logos.foundation_v2.arithmetic import _lambda, _pi
+
+    _replay(
+        tmp_path, _sequence_prelude("length_nonneg"),
+        _theorem(
+            "Test.result",
+            _pi(_SEQ, lambda xs: _app("Int.le", _compact_int(0), _app("Seq.len", xs))),
+            _lambda(_SEQ, lambda xs: _app("length_nonneg", xs)),
+        ),
+    )
+
+
+def test_sorted_elimination_for_arbitrary_integer_sequences(tmp_path):
+    from logos.foundation_v2.arithmetic import _pi
+
+    def bind(make, xs, i, j, answer):
+        return make(_app("Seq.sorted", xs), lambda sorted_: make(
+            _app("Int.le", _compact_int(0), i), lambda lo: make(
+                _app("Int.le", i, j), lambda gap: make(
+                    _app("Int.lt", j, _app("Seq.len", xs)), lambda hi: answer(sorted_, lo, gap, hi),
+                ),
+            ),
+        ))
+
+    def claim(xs, i, j):
+        return bind(_pi, xs, i, j, lambda *_: _app(
+            "Int.le", _app("Seq.nth", xs, i), _app("Seq.nth", xs, j),
+        ))
+
+    declarations = _sequence_prelude("sorted_elim")
+    target = declarations[-1]
+    expected_type = _pi(_SEQ, lambda xs: _pi(
+        _INT, lambda i: _pi(_INT, lambda j: claim(xs, i, j)),
+    ))
+    assert target["type"] == expected_type
+    _replay(tmp_path, declarations[:-1], target)

@@ -354,3 +354,160 @@ def _compact_add_declarations():
         _curried_definition("Int.add", (_INT, _INT), _INT, _add_int),
         _curried_definition("Int.sub", (_INT, _INT), _INT, lambda a, b: _app("Int.add", a, _app("Int.neg", b))),
     ]
+
+
+def _scale_digit(digit, m):
+    multiples = [_magnitude_literal(0), m]
+    for _ in range(2, 8):
+        multiples.append(_app("Magnitude.add", multiples[-1], m))
+    return _digit_cases(_MAGNITUDE, digit, multiples)
+
+
+def _mul_magnitude(a, b):
+    def product(low, high_product):
+        return _app(
+            "Magnitude.add", _app("Magnitude.scaleDigit", low, b),
+            _app("Magnitude.joinDigit", _digit(0), high_product),
+        )
+
+    return _magnitude_cases(
+        _MAGNITUDE, _magnitude_literal(0),
+        lambda p: _positive_induct(
+            lambda _: _MAGNITUDE,
+            [_app("Magnitude.scaleDigit", _digit(n), b) for n in range(1, 8)],
+            lambda low, high, ih: product(low, ih), p,
+        ), a,
+    )
+
+
+def _multiply_with_magnitudes(negative, x, y):
+    product = _app("Int.nonneg", _app("Magnitude.mul", x, y))
+    return _app("Int.neg", product) if negative else product
+
+
+def _signed_magnitudes(a, b, operation):
+    def right(x, a_negative):
+        return _int_cases(
+            _INT,
+            lambda y: operation(a_negative, x, y),
+            lambda y: operation(not a_negative, x, _app("Magnitude.succ", y)),
+            b,
+        )
+
+    return _int_cases(
+        _INT, lambda x: right(x, False),
+        lambda x: right(_app("Magnitude.succ", x), True),
+        a,
+    )
+
+
+_DIV_RESULT = _global("Magnitude.divResult")
+
+
+def _div_result(quotient, remainder):
+    return _app("Magnitude.divPair", quotient, remainder)
+
+
+def _div_split(result, build, value):
+    return _app(
+        "Magnitude.divResult.rec0", _lambda(_DIV_RESULT, lambda _: result),
+        _lambda(_MAGNITUDE, lambda q: _lambda(_MAGNITUDE, lambda r: build(q, r))),
+        value,
+    )
+
+
+def _try_subtract(denominator, previous):
+    def advance(digit, remainder):
+        return _int_cases(
+            _DIV_RESULT,
+            lambda remaining: _div_result(_app("Magnitude.succ", digit), remaining),
+            lambda _: _div_result(digit, remainder),
+            _app("Int.difference", remainder, denominator),
+        )
+
+    return _div_split(_DIV_RESULT, advance, previous)
+
+
+def _division_digit(denominator, low, previous):
+    def next_digit(high, remainder):
+        chunk = _app("Magnitude.joinDigit", low, remainder)
+        state = _div_result(_magnitude_literal(0), chunk)
+        # A base-8 quotient digit requires at most seven subtractions.
+        for _ in range(7):
+            state = _app("Magnitude.trySubtract", denominator, state)
+        return _div_split(
+            _DIV_RESULT,
+            lambda digit, rest: _div_result(
+                _app("Magnitude.joinDigit", _app("Magnitude.low", digit), high), rest,
+            ),
+            state,
+        )
+
+    return _div_split(_DIV_RESULT, next_digit, previous)
+
+
+def _division(numerator, denominator):
+    initial = _div_result(_magnitude_literal(0), _magnitude_literal(0))
+    return _magnitude_cases(
+        _DIV_RESULT, initial,
+        lambda p: _positive_induct(
+            lambda _: _DIV_RESULT,
+            [_app("Magnitude.divDigit", denominator, _digit(n), initial) for n in range(1, 8)],
+            lambda low, high, ih: _app("Magnitude.divDigit", denominator, low, ih), p,
+        ),
+        numerator,
+    )
+
+
+def _floor_with_magnitudes(negative, numerator, denominator):
+    def positive_denominator(_):
+        def signed_result(quotient, remainder):
+            if not negative:
+                return _app("Int.nonneg", quotient)
+            # -q for an exact division; -q-1 when there is a remainder.
+            return _magnitude_cases(
+                _INT, _app("Int.neg", _app("Int.nonneg", quotient)),
+                lambda _: _app("Int.negSucc", quotient), remainder,
+            )
+
+        return _div_split(
+            _INT, signed_result, _app("Magnitude.divide", numerator, denominator),
+        )
+
+    return _magnitude_cases(_INT, _int_literal(0), positive_denominator, denominator)
+
+
+def _compact_product_declarations():
+    return [
+        _curried_definition("Magnitude.scaleDigit", (_DIGIT, _MAGNITUDE), _MAGNITUDE, _scale_digit),
+        _curried_definition("Magnitude.mul", (_MAGNITUDE, _MAGNITUDE), _MAGNITUDE, _mul_magnitude),
+        _curried_definition(
+            "Int.mul", (_INT, _INT), _INT,
+            lambda a, b: _signed_magnitudes(a, b, _multiply_with_magnitudes),
+        ),
+        _inductive("Magnitude.divResult", [
+            ("Magnitude.divPair", (_MAGNITUDE, _MAGNITUDE), ()),
+        ]),
+        _curried_definition(
+            "Magnitude.low", (_MAGNITUDE,), _DIGIT,
+            lambda n: _magnitude_cases(_DIGIT, _digit(0), lambda p: _app("Positive.low", p), n),
+        ),
+        _curried_definition(
+            "Magnitude.trySubtract", (_MAGNITUDE, _DIV_RESULT), _DIV_RESULT, _try_subtract,
+        ),
+        _curried_definition(
+            "Magnitude.divDigit", (_MAGNITUDE, _DIGIT, _DIV_RESULT), _DIV_RESULT, _division_digit,
+        ),
+        _curried_definition("Magnitude.divide", (_MAGNITUDE, _MAGNITUDE), _DIV_RESULT, _division),
+        _curried_definition(
+            "Int.div", (_INT, _INT), _INT,
+            lambda a, b: _signed_magnitudes(a, b, _floor_with_magnitudes),
+        ),
+    ]
+
+
+def _integer_declarations():
+    return (
+        _compact_declarations() + _compact_step_declarations()
+        + _compact_add_declarations() + _compact_product_declarations()
+    )

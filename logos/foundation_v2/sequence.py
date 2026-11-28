@@ -1,9 +1,10 @@
-"""Ordered v2 declarations for finite sequences of integers."""
+"""Ordered v2 declarations for finite sequences of compact integers."""
 
-from .arithmetic import (
-    _INT, _NAT, _ZERO, _app, _arrow, _definition, _global, _inductive,
-    _int_cases, _int_literal, _lambda, _nat_cases, _nonneg, _succ,
+from .arithmetic import _app, _arrow, _definition, _global, _inductive, _lambda, _pi, _theorem, _universe
+from .arithmetic_compact import (
+    _INT, _MAGNITUDE, _int_cases, _int_literal, _magnitude_cases, _magnitude_literal,
 )
+from .arithmetic_order import _int_le, _int_lt
 
 _SEQ = _global("Seq")
 
@@ -12,35 +13,70 @@ def _seq_rec(result, nil, cons, xs):
     return _app("Seq.rec0", _lambda(_SEQ, lambda _: result), nil, cons, xs)
 
 
-def _seq_length(xs):
-    return _nonneg(_seq_rec(
-        _NAT, _ZERO,
-        _lambda(_INT, lambda _: _lambda(_SEQ, lambda _: _lambda(_NAT, _succ))),
+def _seq_magnitude_length(xs):
+    return _seq_rec(
+        _MAGNITUDE, _magnitude_literal(0),
+        _lambda(_INT, lambda _: _lambda(_SEQ, lambda _: _lambda(
+            _MAGNITUDE, lambda length: _app("Magnitude.succ", length),
+        ))),
         xs,
-    ))
+    )
 
 
-def _seq_nth_nat(xs):
-    reader = _arrow(_NAT, _INT)
+def _seq_nth_magnitude(xs):
+    reader = _arrow(_MAGNITUDE, _INT)
     zero = _int_literal(0)
 
     def cons(head):
         return _lambda(_SEQ, lambda _: _lambda(
             reader, lambda read_tail: _lambda(
-                _NAT, lambda i: _nat_cases(
-                    _INT, head, lambda k: _app(read_tail, k), i,
+                _MAGNITUDE, lambda i: _magnitude_cases(
+                    _INT, head, lambda k: _app(read_tail, _app("Positive.pred", k)), i,
                 )
             )
         ))
 
-    return _seq_rec(reader, _lambda(_NAT, lambda _: zero), _lambda(_INT, cons), xs)
+    return _seq_rec(reader, _lambda(_MAGNITUDE, lambda _: zero), _lambda(_INT, cons), xs)
 
 
 def _seq_nth(xs, i):
-    # Legacy indexed theorems establish bounds before using a sequence read.
-    # The mathematical function has a zero default outside those bounds.
+    # The function has a zero default outside the source-level index bounds.
     return _int_cases(
-        _INT, lambda n: _app("Seq.nthNat", xs, n), lambda _: _int_literal(0), i,
+        _INT, lambda n: _app("Seq.nthMagnitude", xs, n), lambda _: _int_literal(0), i,
+    )
+
+
+def _sorted(xs):
+    return _pi(_INT, lambda i: _pi(_INT, lambda j: _pi(
+        _int_le(_int_literal(0), i), lambda _: _pi(
+            _int_le(i, j), lambda _: _pi(
+                _int_lt(j, _app("Seq.len", xs)), lambda _: _int_le(
+                    _app("Seq.nth", xs, i), _app("Seq.nth", xs, j),
+                ),
+            ),
+        ),
+    )))
+
+
+def _sorted_elim():
+    def claim(xs):
+        return _pi(_INT, lambda i: _pi(_INT, lambda j: _pi(
+            _app("Seq.sorted", xs), lambda _: _pi(
+                _int_le(_int_literal(0), i), lambda _: _pi(
+                    _int_le(i, j), lambda _: _pi(
+                        _int_lt(j, _app("Seq.len", xs)), lambda _: _int_le(
+                            _app("Seq.nth", xs, i), _app("Seq.nth", xs, j),
+                        ),
+                    ),
+                ),
+            ),
+        )))
+
+    return _theorem(
+        "sorted_elim", _pi(_SEQ, claim),
+        _lambda(_SEQ, lambda xs: _lambda(_INT, lambda i: _lambda(_INT, lambda j: _lambda(
+            _app("Seq.sorted", xs), lambda sorted_: _app(sorted_, i, j),
+        )))),
     )
 
 
@@ -57,13 +93,27 @@ def _sequence_declarations():
             ("Seq.nil", (), ()),
             ("Seq.cons", (_INT, _SEQ), ()),
         ], eliminators=(0, 1)),
-        _definition("Seq.len", _arrow(_SEQ, _INT), _lambda(_SEQ, _seq_length)),
         _definition(
-            "Seq.nthNat", _arrow(_SEQ, _arrow(_NAT, _INT)),
-            _lambda(_SEQ, _seq_nth_nat),
+            "Seq.magnitudeLen", _arrow(_SEQ, _MAGNITUDE),
+            _lambda(_SEQ, _seq_magnitude_length),
+        ),
+        _definition(
+            "Seq.len", _arrow(_SEQ, _INT),
+            _lambda(_SEQ, lambda xs: _app("Int.nonneg", _app("Seq.magnitudeLen", xs))),
+        ),
+        _definition(
+            "Seq.nthMagnitude", _arrow(_SEQ, _arrow(_MAGNITUDE, _INT)),
+            _lambda(_SEQ, _seq_nth_magnitude),
         ),
         _definition(
             "Seq.nth", _arrow(_SEQ, _arrow(_INT, _INT)),
             _lambda(_SEQ, lambda xs: _lambda(_INT, lambda i: _seq_nth(xs, i))),
         ),
+        _definition("Seq.sorted", _arrow(_SEQ, _universe()), _lambda(_SEQ, _sorted)),
+        _theorem(
+            "length_nonneg",
+            _pi(_SEQ, lambda xs: _int_le(_int_literal(0), _app("Seq.len", xs))),
+            _lambda(_SEQ, lambda xs: _app("Int.zeroLeNonnegative", _app("Seq.magnitudeLen", xs))),
+        ),
+        _sorted_elim(),
     ]
