@@ -1031,11 +1031,7 @@ pub fn contract(
     let result = Proposition::Symbol {
         id: program.result.clone(),
     };
-    let mut statement = if program.ensures == eq(int(0), int(0)) {
-        eq(result, call)
-    } else {
-        implies(eq(result, call), program.ensures.clone())
-    };
+    let mut statement = implies(eq(result, call), program.ensures.clone());
     if program.requires != eq(int(0), int(0)) {
         statement = implies(program.requires.clone(), statement);
     }

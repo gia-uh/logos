@@ -127,3 +127,20 @@ fn rejects_two_executable_bodies_for_one_logical_function() {
     let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
     assert!(error.contains("multiple executable bodies"), "{error}");
 }
+
+#[test]
+fn a_trivial_postcondition_cannot_claim_an_arbitrary_result() {
+    let mut bundle: Value =
+        serde_json::from_slice(&program_bundle(add(symbol("p1"), int("0")))).unwrap();
+    let always = eq(int("0"), int("0"));
+    bundle["programs"][0]["ensures"] = always.clone();
+    bundle["programs"][0]["obligations"][0]["proof"]["body"]["body"]["body"]["body"] =
+        json!({"tag": "refl", "term": int("0")});
+    let claimed_equality = bundle["target"]["body"]["body"]["right"]["left"].clone();
+    let supported_claim = &mut bundle["target"]["body"]["body"]["right"];
+    *supported_claim = json!({"tag": "implies", "left": claimed_equality, "right": always});
+    verify(&serde_json::to_vec(&bundle).unwrap()).unwrap_or_else(|error| panic!("{error}"));
+    bundle["target"]["body"]["body"]["right"] = claimed_equality;
+    let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
+    assert!(error.contains("proof conclusion mismatch"), "{error}");
+}
