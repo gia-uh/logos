@@ -98,3 +98,23 @@ def test_general_signed_dispatch_commutes_with_a_commutative_sum(tmp_path, stric
     ))
     artifact = _artifact("Ring.signedGeneralCommutativity")
     _assert_verified(tmp_path, artifact, expected, strict=strict)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("target", ["Magnitude.oneMul", "Int.negNonnegativeSuccessor"])
+def test_compact_product_prerequisites(tmp_path, target, strict):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+    from logos.foundation_v2.arithmetic_compact import _magnitude_literal
+    from logos.foundation_v2.arithmetic_ring_laws_product import _product_law_declarations
+    from logos.foundation_v2.arithmetic_step import _step_declarations
+
+    if target == "Magnitude.oneMul":
+        expected = _pi(_MAGNITUDE, lambda m: _eq(
+            _MAGNITUDE, _app("Magnitude.mul", _magnitude_literal(1), m), m,
+        ))
+    else:
+        expected = _pi(_MAGNITUDE, lambda m: _eq(
+            _INT, _app("Int.neg", _app("Int.nonneg", _app("Magnitude.succ", m))), _app("Int.negSucc", m),
+        ))
+    artifact = _artifact(target, _addition_declarations() + _step_declarations() + _product_law_declarations())
+    _assert_verified(tmp_path, artifact, expected, strict=strict)
