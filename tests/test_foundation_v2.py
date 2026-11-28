@@ -502,7 +502,7 @@ def test_legacy_append_singleton_length_replays_the_original_equation():
                     {"id": "elt", "name": "elt", "sort": "int"}]
     verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
     proof["args"].reverse()
-    with pytest.raises(LogosProofError, match="no checked native declaration for 'seq_concat_len'"):
+    with pytest.raises(LogosProofError, match="no checked native declaration for 'seq_concat_len'|type mismatch"):
         verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
 
 
@@ -592,3 +592,33 @@ def test_legacy_concat_right_zero_preserves_the_archived_range_premise():
     proof = node("core_law", id="seq_concat_right_at", args=[xs, ys, zero])
     declarations = [{"id": name, "name": name, "sort": "seq"} for name in ("xs", "ys")]
     verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_legacy_concat_left_zero_keeps_range_and_argument_order():
+    pytest.importorskip("logos.foundation_v2.sequence_structural_laws")
+    xs, ys = (node("symbol", id=name) for name in ("xs", "ys"))
+    zero = node("int", value="0")
+    joined = node("value", op="concat", args=[xs, ys])
+    left = node("nth", seq=joined, index=zero)
+    right = node("nth", seq=xs, index=zero)
+    in_range = node("and", left=node("le", left=zero, right=zero),
+                    right=node("lt", left=zero, right=node("len", seq=xs)))
+    goal = node("implies", left=in_range, right=node("eq", left=left, right=right))
+    proof = node("core_law", id="seq_concat_left_at", args=[xs, ys, zero])
+    declarations = [{"id": name, "name": name, "sort": "seq"} for name in ("xs", "ys")]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_legacy_concat_left_singleton_length_checks_the_full_equation():
+    pytest.importorskip("logos.foundation_v2.sequence_structural_laws")
+    element, suffix = (node("symbol", id=name) for name in ("elt", "ys"))
+    left = node("value", op="singleton", args=[element])
+    joined = node("value", op="concat", args=[left, suffix])
+    total = node("add", left=node("len", seq=left), right=node("len", seq=suffix))
+    goal = node("eq", left=node("len", seq=joined), right=total)
+    proof = node("core_law", id="seq_concat_len", args=[left, suffix])
+    declarations = [{"id": "elt", "name": "elt", "sort": "int"},
+                    {"id": "ys", "name": "ys", "sort": "seq"}]
+    receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    submitted = json.loads(receipt.artifact)
+    assert "Seq.concatLengthLeftSingleton" not in {item["id"] for item in submitted["declarations"]}

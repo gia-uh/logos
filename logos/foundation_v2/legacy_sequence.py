@@ -61,10 +61,21 @@ def _sequence_law(translator, node, scope, require):
         raise TranslationError(f"wrong argument count for legacy {name}")
     syntax = _sequence_claim(name, args)
     claim, level = translator.formula(syntax, scope)
+    def singleton(term):
+        return term["tag"] == "value" and term["op"] == "singleton" and len(term["args"]) == 1
+
+    def has_root(id_):
+        return any(item["id"] == id_ for item in translator.math_registry())
+
     if name == "seq_concat_len":
         left, right = args
-        if right["tag"] == "value" and right["op"] == "singleton" and len(right["args"]) == 1:
+        if singleton(right):
             name, args = "Seq.concatLengthRightSingleton", [left, right["args"][0]]
+        elif singleton(left) and has_root("Seq.concatLengthLeftSingleton"):
+            name, args = "Seq.concatLengthLeftSingleton", [left["args"][0], right]
+    elif (name == "seq_concat_left_at" and args[2]["tag"] == "int"
+          and _decimal(args[2]["value"]) == 0 and has_root("Seq.concatLeftAtZero")):
+        name, args = "Seq.concatLeftAtZero", args[:2]
     elif name == "seq_concat_right_at" and args[2]["tag"] == "int" and _decimal(args[2]["value"]) == 0:
         premise, _ = translator.formula(syntax["left"], scope)
         left, right = (translator.term(arg, scope).term for arg in args[:2])

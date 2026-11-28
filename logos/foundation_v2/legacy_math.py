@@ -45,6 +45,16 @@ def _registry():
         declarations += sequence._sequence_concat_boundary_declarations()
 
     try:
+        from .sequence_structural_laws import _sequence_structural_law_declarations
+    except ModuleNotFoundError as error:
+        if error.name != f"{__package__}.sequence_structural_laws":
+            raise
+    else:
+        from .arithmetic_addition import _addition_declarations
+
+        declarations += _addition_declarations() + _sequence_structural_law_declarations()
+
+    try:
         from .program_recursion import _recursion_declarations
     except ModuleNotFoundError as error:
         if error.name != f"{__package__}.program_recursion":

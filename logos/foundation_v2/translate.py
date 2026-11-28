@@ -578,6 +578,34 @@ class LegacyTranslator:
         body = self._close(proof.term, self._domains, w.lam)
         self.add(w.theorem(id_, type_, self._abstract_proof(type_, body)))
 
+    def _reuse_direct_theorem(self, target):
+        # The caller already elaborated every argument. Reuse only a checked
+        # provider theorem of the identical type, preserving named legacy lemmas.
+        selected = self.declarations[target]
+        type_, body = selected["type"], selected["body"]
+        remaining = type_
+        binders = 0
+        while body["tag"] == "lambda":
+            if remaining["tag"] != "pi" or body["domain"] != remaining["domain"]:
+                return
+            body, remaining = body["body"], remaining["body"]
+            binders += 1
+        head, arguments = _spine(body)
+        if head["tag"] != "global" or arguments != tuple(w.var(i) for i in reversed(range(binders))):
+            return
+        name = head["id"]
+        original = self.declarations.get(name)
+        if (name == target or name in self._lemmas or original is None or original["kind"] != "theorem"
+                or original["type"] != type_):
+            return
+        others = [entry for key, entry in self.declarations.items() if key not in {name, target}]
+        if name in _globals(others):
+            return
+        self.declarations = {
+            (target if key == name else key): ({**entry, "id": target} if key == name else entry)
+            for key, entry in self.declarations.items() if key != target
+        }
+
     def translate(self, bundle, *, program_ref=None):
         """Translate a decoded v1 bundle. The output still needs native replay."""
         _validate_bundle(bundle, self.term_schema, self.proof_schema, self.sort_handlers)
@@ -620,6 +648,7 @@ class LegacyTranslator:
             while target in occupied:
                 target += "."
         self._checked_theorem(target, bundle["proof"], self.formula(bundle["target"], self._scope))
+        self._reuse_direct_theorem(target)
         declarations = list(self.declarations.values())
         referenced = _globals(declarations)
         declarations = [
