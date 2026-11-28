@@ -15,7 +15,9 @@ import subprocess
 import pytest
 
 from logos.foundation_v2.arithmetic import _arithmetic_declarations, _required_declarations
-from logos.foundation_v2.arithmetic_computational_transitivity import _declarations
+from logos.foundation_v2.arithmetic_computational_transitivity import (
+    _D, _P, _classify, _declarations, _tag,
+)
 from logos.foundation_v2.arithmetic_order import _order_declarations
 from tests.test_foundation_v2_math import _logic_fixture
 
@@ -123,58 +125,31 @@ def test_whole_module_fits_the_frozen_budget(tmp_path):
     assert receipt is not None
 
 
-def test_boundary_composition_is_over_budget(tmp_path):
-    """The tag-level more/more composition is measured past the 250,000 cap.
+def _outer_tag_target():
+    """The same target the kernel once reported as over budget.
 
-    A signed chain has to rewrite a comparison tag across the ``more``/``more``
-    boundary at every inductive level. The cheapest encoding measured here puts
-    that single step at 419,789 work units, so the frozen checker refuses it
-    before the chain itself is stated. This test pins that measurement; if it
-    starts passing, the boundary became affordable and the row should be built.
+    The type is unchanged: the two comparison tags of the components imply the
+    tag of the composed comparison. It is inhabited without touching them; see
+    the two tests below.
     """
     from logos.foundation_v2.arithmetic import _app, _arrow, _lambda, _pi, _theorem
-    from logos.foundation_v2.arithmetic_computational_transitivity import (
-        _D, _P, _tag, _tag_equal, _tag_greater, _tag_less, _symm, _transport,
-    )
-    from logos.foundation_v2.arithmetic_induction import _eq, _refl
-    from logos.foundation_v2.arithmetic_order import _CMP, _EQ, _GT, _LT
 
     def outer(lo, hi, lb, hb):
         return _app("Positive.compare", _app("Positive.more", lo, hi), _app("Positive.more", lb, hb))
 
-    def inner(hi, hb):
-        return _app("Positive.compare", hi, hb)
-
-    def low(lo, lb):
-        return _app("Digit.compare", lo, lb)
-
-    def case_body(lo, hi, lb, hb, tag_value, tag_of_value):
-        def body(equality):
-            return _lambda(_tag(low(lo, lb)), lambda digit: _transport(
-                _CMP, _app("Order.lex", tag_value, low(lo, lb)), outer(lo, hi, lb, hb),
-                _symm(outer(lo, hi, lb, hb), _app("Order.lex", tag_value, low(lo, lb)),
-                      _app("Positive.outerTag", lo, hi, lb, hb, tag_value, equality)),
-                lambda x: _tag(x),
-                _app("Order.tagLex", tag_value, low(lo, lb), tag_of_value, digit),
-            ))
-        return _lambda(_eq(_CMP, inner(hi, hb), tag_value), body)
-
     def claim(lo, hi, lb, hb):
-        return _arrow(_tag(inner(hi, hb)), _arrow(_tag(low(lo, lb)), _tag(outer(lo, hi, lb, hb))))
+        return _arrow(
+            _tag(_app("Positive.compare", hi, hb)),
+            _arrow(_tag(_app("Digit.compare", lo, lb)), _tag(outer(lo, hi, lb, hb))),
+        )
 
     def proof(lo, hi, lb, hb):
-        motive = _lambda(_tag(inner(hi, hb)), lambda _: _arrow(
-            _tag(low(lo, lb)), _tag(outer(lo, hi, lb, hb)),
-        ))
-        return _lambda(_tag(inner(hi, hb)), lambda value: _app(
-            "Order.tag.rec0", inner(hi, hb), motive,
-            case_body(lo, hi, lb, hb, _LT, _tag_less(_LT, _refl(_CMP, _LT))),
-            case_body(lo, hi, lb, hb, _EQ, _tag_equal(_EQ, _refl(_CMP, _EQ))),
-            case_body(lo, hi, lb, hb, _GT, _tag_greater(_GT, _refl(_CMP, _GT))),
-            value,
+        return _lambda(_tag(_app("Positive.compare", hi, hb)), lambda _: _lambda(
+            _tag(_app("Digit.compare", lo, lb)),
+            lambda _: _app("Order.classify", outer(lo, hi, lb, hb)),
         ))
 
-    target = _theorem(
+    return _theorem(
         "Positive.outerTagOfTag",
         _pi(_D, lambda lo: _pi(_P, lambda hi: _pi(_D, lambda lb: _pi(
             _P, lambda hb: claim(lo, hi, lb, hb),
@@ -183,8 +158,36 @@ def test_boundary_composition_is_over_budget(tmp_path):
             _P, lambda hb: proof(lo, hi, lb, hb),
         )))),
     )
+
+
+def test_outer_tag_target_is_classification(tmp_path):
+    """The composed tag is inhabited by classifying the result itself.
+
+    The nested tag-recursion encoding of this same target measured 419,789 work
+    units and hit the 250,000 cap. That is a cost of that encoding, not of the
+    proposition: ``Order.classify`` produces the tag for every comparison in
+    three-branch elimination, so the target is cheap. Classification is all this
+    proves; it says nothing about transitivity.
+    """
+    target = _outer_tag_target()
     declarations = _provider() + _declarations() + [target]
+    receipt = _replay(
+        tmp_path, _required_declarations(declarations, [target["id"]]), target,
+        strict=True,
+    )
+    assert receipt is not None
+
+
+def test_wrong_classification_branch_is_rejected(tmp_path):
+    """Swapping the ``less`` branch for ``tag.greater`` must not check.
+
+    This is the mutant the review rejected: the target is easy only when the
+    elimination returns the matching constructor.
+    """
+    target = _outer_tag_target()
+    declarations = [d for d in _declarations() if d["id"] != "Order.classify"]
+    declarations = _provider() + declarations + [_classify("Order.tag.greater"), target]
     _replay(
         tmp_path, _required_declarations(declarations, [target["id"]]), target,
-        expected_exit=1, expect="work limit exceeded",
+        expected_exit=1, expect="type mismatch",
     )

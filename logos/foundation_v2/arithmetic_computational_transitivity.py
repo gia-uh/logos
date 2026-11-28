@@ -15,10 +15,14 @@ rather than once per induction step.
 
 Measured with the frozen checker (SHA-256 ``9a6f0cd7…``) on the provider at
 ``0a4d5df``: the order provider base is 46,228 work units, the ``more``/``more``
-unfold is 25,056, and ``Positive.outerTag`` is 75,956 on top of it. Every
-conversion that unfolds a stuck comparator costs about 8,000 units, so the
-signed transitivity row is *measured* against the 250,000 budget in the
-delivery notes, not assumed reachable.
+unfold is 25,056, and ``Positive.outerTag`` is 75,956 on top of it.
+
+The composed-tag target ``Positive.outerTagOfTag`` is *inhabited cheaply* by
+``Order.classify``: every comparison result carries one of three tags by
+three-branch elimination. A nested tag-recursion encoding of the same target
+was measured at 419,789 work units, but that is a cost of that encoding, not
+of the proposition. Classification proves nothing about composition or
+transitivity; the signed row is not delivered here.
 """
 
 from .arithmetic import _app, _arrow, _inductive, _lambda, _pi, _theorem
@@ -77,6 +81,30 @@ def _tag_inductive():
     ], eliminators=(0,))
     block["parameters"] = [_CMP]
     return block
+
+
+def _classify(less_tag="Order.tag.less"):
+    """Every comparison result is one of the three tagged values.
+
+    This is classification only: the tag carries the equation but says nothing
+    about how two comparisons compose. ``less_tag`` exists so a test can build
+    the wrong-branch mutant that the checker must reject.
+    """
+
+    def proof(value):
+        return _app(
+            "Order.comparison.rec0", _lambda(_CMP, lambda x: _tag(x)),
+            _app(less_tag, _LT, _refl(_CMP, _LT)),
+            _app("Order.tag.equal", _EQ, _refl(_CMP, _EQ)),
+            _app("Order.tag.greater", _GT, _refl(_CMP, _GT)),
+            value,
+        )
+
+    return _theorem(
+        "Order.classify",
+        _pi(_CMP, lambda value: _tag(value)),
+        _lambda(_CMP, proof),
+    )
 
 
 def _comparison_trans():
@@ -263,6 +291,7 @@ def _positive_outer_tag():
 def _declarations():
     return [
         _tag_inductive(),
+        _classify(),
         _comparison_trans(),
         _comparison_congruence(),
         _tag_lex(),
