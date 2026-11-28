@@ -1,0 +1,156 @@
+"""Native checks of the isolated nominal order experiment."""
+
+import pytest
+
+from logos.foundation_v2.arithmetic import (
+    _INT, _NAT, _app, _nat_literal, _arithmetic_declarations, _arrow, _int_literal, _lambda,
+    _pi, _required_declarations, _succ, _theorem,
+)
+from logos.foundation_v2.arithmetic_order_nominal import _nominal_order_declarations
+
+from tests.test_foundation_v2_math import _logic_fixture, _replay
+
+
+def _registry():
+    declarations = _logic_fixture()
+    for block in declarations:
+        if block["id"] == "logic.Exists.0.0":
+            block["eliminators"] = [{"id": "logic.Exists.0.0.elim.0", "sort": 0}]
+    return declarations + _arithmetic_declarations() + _nominal_order_declarations()
+
+
+def test_exact_path_predecessor(tmp_path):
+    declarations = _required_declarations(_registry(), ["path_predecessor_lt"])
+    target = declarations[-1]
+    assert target["type"] == _pi(_INT, lambda k: _pi(_INT, lambda n: _arrow(
+        _app("Int.lt", _app("Int.add", k, _int_literal(1)), n), _app("Int.lt", k, n),
+    )))
+    _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("direction", ["toGap", "fromGap"])
+def test_nominal_order_representation_theorem(tmp_path, direction):
+    declarations = _required_declarations(_registry(), [f"Int.lt.{direction}"])
+    target = declarations[-1]
+
+    def claim(a, b):
+        strict = _app("Int.lt", a, b)
+        gap = _app("logic.Exists.0.0", _NAT, _lambda(_NAT, lambda n: _app(
+            "logic.Eq.0", _INT, _app("Int.advance", _succ(n), a), b,
+        )))
+        return _arrow(strict, gap) if direction == "toGap" else _arrow(gap, strict)
+
+    assert target["type"] == _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b)))
+    _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("lo,hi", [(-3, -2), (-1, 0), (0, 1), (7, 8), (-9, -8)])
+def test_signed_successor_model(tmp_path, lo, hi):
+    a, b = _int_literal(lo), _int_literal(hi)
+    target = _theorem("Test.adjacent", _app("Int.lt", a, b), _app("Int.lt.next", a))
+    declarations = _required_declarations(_registry(), ["Int.lt.next"])
+    _replay(tmp_path, declarations, target)
+
+
+def test_nominal_order_rejects_wrong_upper_endpoint(tmp_path):
+    a, b = _int_literal(0), _int_literal(-1)
+    target = _theorem("Test.adjacent", _app("Int.lt", a, b), _app("Int.lt.next", a))
+    declarations = _required_declarations(_registry(), ["Int.lt.next"])
+    _replay(tmp_path, declarations, target, expected_exit=1)
+
+
+def test_nominal_order_contradiction_crossing_zero(tmp_path):
+    from logos.foundation_v2.arithmetic import _global, _inductive
+    from logos.foundation_v2.arithmetic_compact import _MAGNITUDE, _magnitude_literal
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+
+    zero, negative = _int_literal(0), _int_literal(-1)
+    false = _global("logic.False")
+    true = _global("Test.true")
+
+    from logos.foundation_v2.arithmetic import _universe, _definition
+    is_positive = _definition(
+        "Test.sign", _arrow(_INT, _universe()),
+        _lambda(_INT, lambda n: _app(
+            "Int.rec1", _lambda(_INT, lambda _: _universe()),
+            _lambda(_MAGNITUDE, lambda _: true), _lambda(_MAGNITUDE, lambda _: false), n,
+        )),
+    )
+    intro = _inductive("Test.true", [("Test.true.intro", (), ())])
+    no_negative = _theorem(
+        "Test.notZeroLtNegative",
+        _arrow(_app("Int.lt", zero, negative), false),
+        _lambda(_app("Int.lt", zero, negative), lambda behavior: _app(
+            "Int.nonnegative.rec0",
+            _lambda(_INT, lambda n: _lambda(_app("Int.nonnegative", n), lambda _: _app("Test.sign", n))),
+            _lambda(_MAGNITUDE, lambda _: _global("Test.true.intro")),
+            negative, _app("Int.lt.preservesNonnegative", zero, negative, behavior,
+                           _app("Int.nonnegative.intro", _magnitude_literal(0))),
+        )),
+    )
+    declarations = _required_declarations(
+        _registry() + _nominal_nonnegative_declarations() + [intro, is_positive, no_negative],
+        [no_negative["id"]],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_nominal_mixed_stamp_arithmetic_and_order(tmp_path):
+    from tests.test_foundation_v2_math import _TRACE_STAMP
+
+    stamp = _int_literal(_TRACE_STAMP)
+    quotient, upper = _int_literal(-3), _int_literal(2)
+    division = _app("Int.div", _int_literal(-7), _int_literal(3))
+    eq = "logic.Eq.0"
+    and_ = "logic.And.0.0"
+    stamp_eq = _app(eq, _INT, stamp, stamp)
+    division_eq = _app(eq, _INT, division, quotient)
+    order = _app("Int.lt", quotient, upper)
+    order_proof = _app("Int.lt.advance", _nat_literal(4), quotient)
+    part = _app(and_, division_eq, order)
+
+    proof = _app(
+        f"{and_}.intro", stamp_eq, part, _app(f"{eq}.refl", _INT, stamp),
+        _app(f"{and_}.intro", division_eq, order, _app(f"{eq}.refl", _INT, quotient), order_proof),
+    )
+    roots = (f"{and_}.intro", f"{eq}.refl", "Int.div", "Int.lt.advance")
+    declarations = _required_declarations(_registry(), roots)
+    _replay(tmp_path, declarations, _theorem("Test.nominalMixed", _app(and_, stamp_eq, part), proof))
+    mutation = _app(eq, _INT, stamp, _int_literal(_TRACE_STAMP + 1))
+    _replay(
+        tmp_path, declarations,
+        _theorem("Test.nominalMixed", _app(and_, mutation, part), proof), expected_exit=1,
+    )
+
+
+def test_nominal_sorted_elimination_keeps_exact_signed_bounds(tmp_path):
+    from logos.foundation_v2.sequence import _SEQ, _sequence_declarations
+
+    declarations = _required_declarations(_registry() + _sequence_declarations(), ["sorted_elim"])
+    target = declarations[-1]
+
+    def claim(xs, i, j):
+        return _arrow(_app("Seq.sorted", xs), _arrow(
+            _app("Int.le", _int_literal(0), i),
+            _arrow(_app("Int.le", i, j), _arrow(
+                _app("Int.lt", j, _app("Seq.len", xs)),
+                _app("Int.le", _app("Seq.nth", xs, i), _app("Seq.nth", xs, j)),
+            )),
+        ))
+
+    assert target["type"] == _pi(_SEQ, lambda xs: _pi(_INT, lambda i: _pi(_INT, lambda j: claim(xs, i, j))))
+    _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("direction", ["toCases", "fromCases"])
+def test_nominal_nonstrict_order_representation_theorem(tmp_path, direction):
+    declarations = _required_declarations(_registry(), [f"Int.le.{direction}"])
+    target = declarations[-1]
+
+    def claim(a, b):
+        nonstrict = _app("Int.le", a, b)
+        cases = _app("logic.Or.0.0", _app("logic.Eq.0", _INT, a, b), _app("Int.lt", a, b))
+        return _arrow(nonstrict, cases) if direction == "toCases" else _arrow(cases, nonstrict)
+
+    assert target["type"] == _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b)))
+    _replay(tmp_path, declarations[:-1], target)
