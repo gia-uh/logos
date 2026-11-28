@@ -315,3 +315,78 @@ def _prove_connected_cut(p, order, adjacency, mask, u, v):
     right = p.exists(exists(Int, lambda b: _crossing(order, adjacency, mask, a, b)),
                      b, crossing.right())
     return p.witness(a, right)
+
+
+@logos.theorem
+def _singleton_vertices(order: Int, u: Int):
+    return _vertex(order, u) >> _path_vertices(order, _singleton(u))
+
+
+@_singleton_vertices.proof
+def _prove_singleton_vertices(p, order, u):
+    vertex = p.assume(_vertex(order, u))
+    singleton = _singleton(u)
+    length_one = p.order("seq_singleton_len", u)
+    with p.fix("i") as fixed:
+        i = fixed.variable
+        lower = p.assume(lit(0) <= i)
+        upper = p.assume(i < length(singleton))
+        before_one = p.linear(i < lit(0) + 1, using=[upper, length_one])
+        at_most_zero = p.order("lt_add_one_le", i, 0, using=[before_one])
+        zero = p.order("le_antisymm", i, 0, using=[at_most_zero, lower])
+        reads_u = _rewrite(p, p.symm(zero), p.order("seq_singleton_at", u),
+                           lambda k: nth(singleton, k) == u)
+        fixed.finish(_rewrite(p, p.symm(reads_u), vertex, lambda k: _vertex(order, k)))
+    return fixed.result
+
+
+@logos.theorem
+def _singleton_edges(order: Int, adjacency: Seq, u: Int, i: Int):
+    path = _singleton(u)
+    return chain(lit(0) <= i, i + 1 < length(path),
+                 _edge(order, adjacency, nth(path, i), nth(path, i + 1)))
+
+
+@_singleton_edges.proof
+def _prove_singleton_edges(p, order, adjacency, u, i):
+    lower = p.assume(lit(0) <= i)
+    upper = p.assume(i + 1 < length(_singleton(u)))
+    length_one = p.order("seq_singleton_len", u)
+    return p.ex_falso(p.linear(False, using=[lower, upper, length_one]))
+
+
+@logos.theorem
+def _singleton_distinct(u: Int, i: Int, j: Int):
+    path = _singleton(u)
+    return chain(lit(0) <= i, i < j, j < length(path), ~(nth(path, i) == nth(path, j)))
+
+
+@_singleton_distinct.proof
+def _prove_singleton_distinct(p, u, i, j):
+    lower = p.assume(lit(0) <= i)
+    order = p.assume(i < j)
+    upper = p.assume(j < length(_singleton(u)))
+    i_succ = p.order("lt_succ_le", i, j, using=[order])
+    length_one = p.order("seq_singleton_len", u)
+    return p.ex_falso(p.linear(False, using=[lower, i_succ, upper, length_one]))
+
+
+@logos.theorem
+def _singleton_simple_path(order: Int, adjacency: Seq, u: Int):
+    return _vertex(order, u) >> _simple_path(order, adjacency, _singleton(u), u, u)
+
+
+@_singleton_simple_path.proof
+def _prove_singleton_simple_path(p, order, adjacency, u):
+    vertex = p.assume(_vertex(order, u))
+    path = _singleton(u)
+    length_one = p.order("seq_singleton_len", u)
+    nonempty = p.linear(lit(0) < length(path), using=[length_one])
+    first = p.order("seq_singleton_at", u)
+    last_index = _linear_eq(p, lit(0), length(path) - 1, length_one)
+    last = _rewrite(p, last_index, first, lambda i: nth(path, i) == u)
+    valid = p.apply(_singleton_vertices, order, u, vertex)
+    edges = p.apply(_singleton_edges, order, adjacency, u)
+    distinct = p.apply(_singleton_distinct, u)
+    return p.and_intro(p.and_intro(nonempty, p.and_intro(first, last)),
+                       p.and_intro(valid, p.and_intro(edges, distinct)))
