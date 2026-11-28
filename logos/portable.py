@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 
+from logos.foundation_v2 import wire as foundation_wire
 from logos.expr import (
     Add, And, App, Div, Eq, Expr, ExistsNode, ForallNode, Implies, Le, Len,
     Lit, Lt, Mul, Neg, Not, Nth, Or, Pow, Sorted, Sub, Var,
@@ -148,7 +149,14 @@ def _result_type(expr):
 def artifact_bytes(
     name: str, statement: Expr, declarations: tuple[Var, ...], evidence: ProofTerm,
     *, refresh_lemmas: bool = False, annotations: dict | None = None,
+    format: str = FORMAT, translator=None,
 ) -> bytes:
+    if format == foundation_wire.FORMAT:
+        legacy = artifact_bytes(name, statement, declarations, evidence,
+                                refresh_lemmas=refresh_lemmas, annotations=annotations)
+        return import_artifact(legacy, translator=translator)
+    if format != FORMAT or translator is not None:
+        raise LogosProofError(f"invalid portable authoring format or translator: {format!r}")
     from logos.theorem import Axiom, Theorem
 
     authored = {}
@@ -548,16 +556,24 @@ def _checker_error(result, operation: str) -> str:
     return f"Rust logos {operation} failed ({result.returncode}): {diagnostic}"
 
 
-def _checker_response(result, operation: str):
+def _checker_response(result, operation: str, *, protocol=PROTOCOL_VERSION):
     if result.returncode != 0:
-        raise LogosProofError(_checker_error(result, operation))
+        details = {"exit_code": result.returncode}
+        if protocol == 2 and result.returncode == 3:
+            try:
+                judgment = json.loads(result.stdout)
+            except (ValueError, UnicodeError):
+                judgment = None
+            details["judgment"] = judgment
+            raise LogosProofError("Rust logos strict policy denied reachable postulates", details=details)
+        raise LogosProofError(_checker_error(result, operation), details=details)
     try:
         data = json.loads(result.stdout)
     except (ValueError, UnicodeError) as error:
         raise LogosProofError(f"invalid Rust logos {operation} response") from error
     if not isinstance(data, dict) or type(data.get("protocol_version")) is not int:
         raise LogosProofError(f"invalid Rust logos {operation} response")
-    if data["protocol_version"] != PROTOCOL_VERSION:
+    if data["protocol_version"] != protocol:
         raise LogosProofError(f"unsupported Rust logos {operation} protocol")
     return data
 
@@ -609,12 +625,85 @@ def _checker_capabilities(executable: str) -> dict:
     return contract
 
 
+def _decode_artifact(artifact: bytes):
+    def fields(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError(f"duplicate JSON member {key!r}")
+            value[key] = item
+        return value
+
+    def invalid_constant(value):
+        raise ValueError(f"invalid JSON constant {value!r}")
+
+    try:
+        data = json.loads(artifact.decode("utf-8"), object_pairs_hook=fields,
+                          parse_constant=invalid_constant)
+    except (ValueError, RecursionError) as error:
+        raise LogosProofError(f"invalid proof artifact: {error}") from error
+    if not isinstance(data, dict):
+        raise LogosProofError("proof artifact must be a JSON object")
+    return data
+
+
+def import_artifact(artifact: bytes, *, translator=None, program_ref=None) -> bytes:
+    """Elaborate legacy v1 evidence to v2 bytes for independent native replay."""
+    from logos.foundation_v2.translate import LegacyTranslator
+
+    try:
+        elaborator = LegacyTranslator() if translator is None else translator
+        return elaborator.translate(_decode_artifact(artifact), program_ref=program_ref)
+    except (TypeError, ValueError, KeyError, RecursionError) as error:
+        raise LogosProofError(f"could not elaborate v1 proof: {error}") from error
+
+
+def _foundation_judgment(executable, contract, artifact, data, *, strict=False, operation="check"):
+    discovery = contract.get("foundation_v2", {})
+    if not isinstance(discovery, dict) or (
+        discovery.get("protocol_version"), discovery.get("format"), discovery.get("foundation")
+    ) != (2, foundation_wire.FORMAT, foundation_wire.FOUNDATION):
+        raise LogosProofError("Rust logos checker does not advertise foundation v2")
+    args = [operation, "--json", *(["--strict"] if strict else []), "-"]
+    response = _checker_response(_checker_invoke(executable, args, artifact), operation, protocol=2)
+    declaration = next((item for item in data["declarations"]
+                        if item["id"] == data["target"]), {})
+    assumptions = response.get("assumptions")
+    if (
+        response.get("status") != "verified"
+        or response.get("format") != foundation_wire.FORMAT
+        or response.get("foundation") != foundation_wire.FOUNDATION
+        or response.get("target") != data["target"]
+        or declaration.get("kind") != "theorem"
+        or response.get("type") != declaration["type"]
+        or response.get("unverified_program_ref") != data.get("program_ref")
+        or not isinstance(assumptions, list)
+        or (strict and assumptions)
+    ):
+        raise LogosProofError("Rust logos checker returned no matching foundation judgment")
+    postulates = {item["id"]: {"id": item["id"], "type": item["type"], "origin": item["origin"]}
+                  for item in data["declarations"] if item["kind"] == "postulate"}
+    ids = []
+    for assumption in assumptions:
+        if (not isinstance(assumption, dict) or not isinstance(assumption.get("id"), str)
+                or postulates.get(assumption["id"]) != assumption):
+            raise LogosProofError("Rust logos checker returned an unmatched foundation assumption")
+        ids.append(assumption["id"])
+    if ids != sorted(set(ids)):
+        raise LogosProofError("Rust logos checker returned invalid foundation assumptions")
+    return response
+
+
 def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
     executable = _checker_executable()
 
     # The capability contract may be reused; the check below still runs for
     # every artifact, so a warm cache never becomes a cached verdict.
-    _checker_capabilities(executable)
+    contract = _checker_capabilities(executable)
+    data = _decode_artifact(artifact)
+    if data.get("format") == foundation_wire.FORMAT:
+        _foundation_judgment(executable, contract, artifact, data, strict=strict)
+        return ProofReceipt(artifact, sha256(artifact).hexdigest())
     args = ["check", "--json", "--strict", "-"] if strict else ["check", "--json", "-"]
     result = _checker_response(_checker_invoke(executable, args, artifact), "check")
     digest = sha256(artifact).hexdigest()
@@ -625,7 +714,7 @@ def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
         or result.get("theory") != THEORY
         or not isinstance(result.get("custom_axioms"), list)
         or (strict and result["custom_axioms"] != [])
-        or result.get("statement") != json.loads(artifact)["target"]
+        or result.get("statement") != data["target"]
     ):
         raise LogosProofError("Rust logos checker returned no matching verification")
     return ProofReceipt(artifact, digest)
@@ -633,6 +722,23 @@ def verify_artifact(artifact: bytes, *, strict: bool = False) -> ProofReceipt:
 
 def inspect_artifact(artifact: bytes) -> str:
     """Return the Rust checker's Markdown reading of these exact proof bytes."""
+    data = _decode_artifact(artifact)
+    if data.get("format") == foundation_wire.FORMAT:
+        executable = _checker_executable()
+        judgment = _foundation_judgment(executable, _checker_capabilities(executable),
+                                        artifact, data, operation="inspect")
+        lines = ["# Checked foundation proof", "", "## Theorem", "",
+                 "`" + json.dumps(judgment["target"], ensure_ascii=True) + "`",
+                 "", "```json", json.dumps(judgment["type"], indent=2), "```", "",
+                 "## Reachable postulates", ""]
+        for assumption in judgment["assumptions"]:
+            lines.extend(["```json", json.dumps(assumption, indent=2), "```", ""])
+        if not judgment["assumptions"]:
+            lines.append("None.")
+        if judgment["unverified_program_ref"] is not None:
+            lines.extend(["", "## Unverified program reference", "", "```json",
+                          json.dumps(judgment["unverified_program_ref"]), "```"])
+        return "\n".join(lines) + "\n"
     # Re-check the same bytes first: the Markdown must describe a current
     # verification, not a certificate that has since changed.
     verify_artifact(artifact)

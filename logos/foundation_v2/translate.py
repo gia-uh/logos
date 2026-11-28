@@ -94,10 +94,14 @@ def _proposition(term, level):
 class LegacyTranslator:
     """Single-artifact elaborator with explicit domain handler maps."""
 
-    def __init__(self, *, sort_handlers=None, term_handlers=None, proof_handlers=None):
+    def __init__(self, *, sort_handlers=None, term_handlers=None, proof_handlers=None,
+                 bundle_handlers=None, term_schema=None, proof_schema=None):
         self.sort_handlers = dict(sort_handlers or {})
         self.term_handlers = dict(term_handlers or {})
         self.proof_handlers = dict(proof_handlers or {})
+        self.term_schema = {**_TERM_FIELDS, **(term_schema or {})}
+        self.proof_schema = {**_PROOF_FIELDS, **(proof_schema or {})}
+        self.bundle_handlers = dict(bundle_handlers or {})
         self.declarations = {}
         self.logic = Logic(self.add)
 
@@ -193,3 +197,535 @@ class LegacyTranslator:
     @staticmethod
     def _constant_motive(type_, scrutinee):
         return w.lam(scrutinee, w.lift(type_))
+
+    def _hypothesis(self, node, name, premise, level, scope):
+        body = self.proof(node, scope.assume(name, premise, level))
+        return Proof(w.lam(premise, body.term), w.lift(body.type, -1), body.level)
+
+    def proof(self, node, scope):
+        tag = node["tag"]
+
+        def child(key):
+            return self.proof(node[key], scope)
+
+        def formula(key):
+            return self.formula(node[key], scope)
+
+        match tag:
+            case "hyp_ref":
+                binding = scope.reference(_find(scope.hypotheses, node["binder"]))
+                return Proof(binding.term, binding.type, binding.level)
+            case "implies_intro":
+                premise, level = formula("premise")
+                body = self._hypothesis(node["body"], node["binder"], premise, level, scope)
+                return Proof(body.term, self._arrow(premise, level, body.type, body.level),
+                             max(level, body.level))
+            case "implies_elim":
+                implication, premise = child("implication"), child("premise")
+                head, (domain, conclusion) = _family(implication.type, "Implies", 2)
+                self._same(domain, premise.type)
+                output = int(head["id"].rsplit(".", 1)[-1])
+                return Proof(w.app(implication.term, premise.term), conclusion, output)
+            case "not_intro":
+                implication = child("proof")
+                head, (premise, conclusion) = _family(implication.type, "Implies", 2)
+                self._same(conclusion, self.logic.false())
+                input_level = int(head["id"].split(".")[-2])
+                return Proof(implication.term, self._arrow(premise, input_level), input_level)
+            case "not_elim":
+                negation, premise = child("negation"), child("premise")
+                _, (domain,) = _family(negation.type, "Not", 1)
+                self._same(domain, premise.type)
+                return Proof(w.app(negation.term, premise.term), self.logic.false(), 0)
+            case "ex_falso":
+                absurdity = child("proof")
+                conclusion, level = formula("conclusion")
+                family = self.logic.false()
+                self._same(family, absurdity.type)
+                motive = self._constant_motive(conclusion, family)
+                return Proof(self.logic.eliminate(family, level, motive, absurdity.term),
+                             conclusion, level)
+            case "forall_intro":
+                domain, dl = self.sort(node["sort"], scope)
+                body = self.proof(node["body"], scope.value(domain, dl))
+                return Proof(w.lam(domain, body.term), w.pi(domain, body.type),
+                             max(dl, body.level))
+            case "forall_elim":
+                proof = child("proof")
+                if proof.type["tag"] != "pi":
+                    raise TranslationError("expected universal evidence")
+                value = self.term(node["term"], scope)
+                result = w.instantiate(proof.type["body"], value.term)
+                return Proof(w.app(proof.term, value.term), result,
+                             self._level(result, scope, proof.level))
+            case "exists_intro":
+                goal, level = formula("goal")
+                family, (domain, predicate) = _family(goal, "Exists", 2)
+                witness = self.term(node["witness"], scope)
+                body = child("proof")
+                intro = self.logic.constructor(family, "intro")
+                return Proof(w.app(intro, domain, predicate, witness.term, body.term), goal, level)
+            case "exists_elim":
+                proof = child("proof")
+                family, (domain, predicate) = _family(proof.type, "Exists", 2)
+                dl, pl = map(int, family["id"].split(".")[-2:])
+                if domain == w.universe(0):
+                    raise TranslationError("v1 existential elimination excludes proposition binders")
+                inner = scope.value(domain, dl)
+                premise = predicate["body"]
+                body = self._hypothesis(node["body"], node["binder"], premise, pl, inner)
+                conclusion = w.lift(body.type, -1)
+                motive = self._constant_motive(conclusion, proof.type)
+                method = w.lam(domain, body.term)
+                result = self.logic.eliminate(family, body.level, domain, predicate,
+                                              motive, method, proof.term)
+                return Proof(result, conclusion, body.level)
+            case "and_intro" | "or_intro_l" | "or_intro_r":
+                if tag == "and_intro":
+                    left, right = child("left"), child("right")
+                    a, al, b, bl = left.type, left.level, right.type, right.level
+                    suffix, values = "intro", (left.term, right.term)
+                else:
+                    selected = child("proof")
+                    other, level = formula("other")
+                    if tag == "or_intro_l":
+                        a, al, b, bl = selected.type, selected.level, other, level
+                        suffix = "left"
+                    else:
+                        a, al, b, bl = other, level, selected.type, selected.level
+                        suffix = "right"
+                    values = (selected.term,)
+                family = self.logic.pair(al, bl, sum_=tag != "and_intro")
+                return Proof(w.app(self.logic.constructor(family, suffix), a, b, *values),
+                             w.app(family, a, b), max(al, bl))
+            case "and_elim_l" | "and_elim_r":
+                proof = child("proof")
+                family, (a, b) = _family(proof.type, "And", 2)
+                levels = tuple(map(int, family["id"].split(".")[-2:]))
+                index = int(tag == "and_elim_r")
+                conclusion, level = (a, b)[index], levels[index]
+                motive = self._constant_motive(conclusion, proof.type)
+                method = w.lam(a, w.lam(w.lift(b), w.var(1 - index)))
+                result = self.logic.eliminate(family, level, a, b, motive, method, proof.term)
+                return Proof(result, conclusion, level)
+            case "or_elim":
+                proof = child("proof")
+                family, (a, b) = _family(proof.type, "Or", 2)
+                al, bl = map(int, family["id"].split(".")[-2:])
+                left = self._hypothesis(node["left"], node["binder"], a, al, scope)
+                right = self._hypothesis(node["right"], node["binder"], b, bl, scope)
+                self._same(left.type, right.type)
+                motive = self._constant_motive(left.type, proof.type)
+                result = self.logic.eliminate(family, left.level, a, b, motive,
+                                              left.term, right.term, proof.term)
+                return Proof(result, left.type, left.level)
+            case "refl":
+                value = self.term(node["term"], scope)
+                return Proof(self._refl(value), self._equality(value, value.term), value.level)
+            case "symm" | "trans" | "congr" | "eq_subst":
+                return self._derive_equality(node, scope)
+            case "have":
+                fact = child("proof")
+                statement, level = formula("statement")
+                self._same(statement, fact.type)
+                body = self._hypothesis(node["body"], node["binder"], statement, level, scope)
+                return replace(body, term=w.app(body.term, fact.term))
+            case "note":
+                if not isinstance(node["text"], str) or not node["text"].strip():
+                    raise TranslationError("empty proof note")
+                return child("body")
+            case "block":
+                return self._block(node, scope)
+            case "step_ref":
+                if scope.block is None:
+                    raise TranslationError("out-of-scope block reference")
+                entry = scope.reference(_find(scope.block, node["index"]))
+                return Proof(entry.term, entry.type, entry.level)
+            case "theorem_ref" | "axiom_ref":
+                return self._reference(tag, node["id"], scope)
+            case _ if tag in self.proof_handlers:
+                return self.proof_handlers[tag](self, node, scope)
+            case _:
+                raise TranslationError(f"unsupported legacy evidence {tag!r}")
+
+    @staticmethod
+    def _same(left, right):
+        # Keep the source logical constructors distinct even where the
+        # foundation gives them definitionally equal representations.
+        lh, la = _spine(left)
+        rh, ra = _spine(right)
+        def logical_head(head):
+            return head["tag"] == "pi" or (
+                head["tag"] == "global" and head["id"].startswith("logic.")
+            )
+        if logical_head(lh) and logical_head(rh):
+            if lh["tag"] == rh["tag"] == "pi":
+                LegacyTranslator._same(lh["domain"], rh["domain"])
+                LegacyTranslator._same(lh["body"], rh["body"])
+            elif lh != rh or len(la) != len(ra):
+                raise TranslationError("different logical constructors in legacy judgment")
+            else:
+                for a, b in zip(la, ra, strict=True):
+                    LegacyTranslator._same(a, b)
+
+    def _level(self, proposition, scope, upper):
+        head, arguments = _spine(proposition)
+        if head["tag"] == "var" and not arguments:
+            entries = [entry for _, entry in (*scope.symbols, *scope.hypotheses)]
+            for entry in (*entries, *scope.bound):
+                reference = scope.reference(entry)
+                if reference.term == head and reference.type["tag"] == "universe":
+                    return reference.type["level"]
+        if head["tag"] == "global" and head["id"].startswith("logic."):
+            parts = head["id"].split(".")
+            if parts[1] in {"True", "False"}:
+                return 0
+            return max(map(int, parts[2:]))
+        # Domain handlers typically use small propositions; under nested
+        # universal products compute the sort from the actual codomain.
+        return upper
+
+    def _derive_equality(self, node, scope):
+        tag = node["tag"]
+        equality = self.proof(node["equality" if tag == "eq_subst"
+                                    else "left" if tag == "trans" else "proof"], scope)
+        left, right = self._eq_parts(equality)
+        inner = scope.value(left.type, left.level)
+        if tag == "eq_subst":
+            predicate, level = self.formula(node["context"], inner)
+            premise = self.proof(node["proof"], scope)
+            self._same(w.instantiate(predicate, left.term), premise.type)
+            base = premise.term
+        elif tag == "symm":
+            value = TypedTerm(w.var(0), w.lift(left.type), left.level)
+            predicate = self._equality(value, w.lift(left.term))
+            base, level = self._refl(left), left.level
+        elif tag == "trans":
+            other = self.proof(node["right"], scope)
+            _, end = self._eq_parts(other)
+            lifted = TypedTerm(w.lift(left.term), w.lift(left.type), left.level)
+            predicate = self._equality(lifted, w.var(0))
+            expected = self._equality(replace(left, term=right), end)
+            # The annotated application makes the kernel check the common
+            # middle term even when the second equality is definitionally equal.
+            result = self.logic.transport(
+                w.lift(left.type), left.level, w.lift(right), w.lift(end), w.var(0),
+                w.lift(predicate, cutoff=1), w.lift(equality.term), left.level,
+            )
+            term = w.app(w.lam(expected, result), other.term)
+            return Proof(term, self._equality(left, end), left.level)
+        else:
+            value = self.term(node["context"], inner)
+            lhs = replace(value, term=w.instantiate(value.term, left.term),
+                          type=w.instantiate(value.type, left.term))
+            predicate = self._equality(
+                replace(lhs, term=w.lift(lhs.term), type=w.lift(lhs.type)), value.term,
+            )
+            base, level = self._refl(lhs), lhs.level
+        result = self.logic.transport(left.type, left.level, left.term, right,
+                                      equality.term, predicate, base, level)
+        return Proof(result, w.instantiate(predicate, right), level)
+
+    @staticmethod
+    def _close(term, domains, binder):
+        for domain in reversed(domains):
+            term = binder(domain, term)
+        return term
+
+    def _reference(self, tag, id_, scope):
+        records = self._axioms if tag == "axiom_ref" else self._lemmas
+        if id_ not in records:
+            raise TranslationError(f"unknown {tag} {id_!r}")
+        if tag == "theorem_ref" and id_ not in self._checked_lemmas:
+            if id_ in self._active_lemmas:
+                raise TranslationError(f"cyclic theorem reference {id_!r}")
+            self._active_lemmas.add(id_)
+            self._checked_theorem(id_, records[id_]["proof"], self._statements[id_])
+            self._active_lemmas.remove(id_)
+            self._checked_lemmas.add(id_)
+        proposition, level = self._statements[id_]
+        symbols = dict(scope.symbols)
+        arguments = [scope.reference(symbols[name]).term for name, _ in self._scope.symbols]
+        return Proof(w.app(w.global_(id_), *arguments),
+                     w.lift(proposition, scope.depth - self._scope.depth), level)
+
+    def _checked_theorem(self, id_, node, statement):
+        proposition, _ = statement
+        proof = self.proof(node, self._scope)
+        self._same(proposition, proof.type)
+        self.add(w.theorem(id_, self._close(proposition, self._domains, w.pi),
+                           self._close(proof.term, self._domains, w.lam)))
+
+    def translate(self, bundle, *, program_ref=None):
+        """Translate a decoded v1 bundle. The output still needs native replay."""
+        _validate_bundle(bundle, self.term_schema, self.proof_schema, self.sort_handlers)
+        self._validate_statements(bundle)
+        self.bundle = bundle
+        self._scope = Scope()
+        self._domains = []
+        self._active_lemmas = set()
+        self._checked_lemmas = set()
+        self._axioms = {entry["id"]: entry for entry in bundle["custom_axioms"]}
+        self._lemmas = {entry["id"]: entry for entry in bundle["lemmas"]}
+        for declaration in bundle["declarations"]:
+            domain, level = self.sort(declaration["sort"], self._scope)
+            self._domains.append(domain)
+            self._scope = self._scope.value(domain, level, symbol=declaration["id"])
+        self._bundle_declarations("functions")
+        self._statements = {}
+        for id_, entry in {**self._axioms, **self._lemmas}.items():
+            proposition, level = self.formula(entry["statement"], self._scope)
+            self._statements[id_] = proposition, level
+            closed = self._close(proposition, self._domains, w.pi)
+            if id_ in self._axioms:
+                self.add(w.postulate(id_, closed, f"declared v1 custom axiom: {id_}"))
+            else:
+                # V1 validates every lemma statement but selects proof bodies
+                # only by reachability. A typed definition preserves that check.
+                sort = self._close(w.universe(level), self._domains, w.pi)
+                body = self._close(proposition, self._domains, w.lam)
+                self.add(w.definition(f"legacy.statement.{len(self._statements)}", sort, body))
+        self._bundle_declarations("programs")
+        target = bundle.get("name") or "legacy.target"
+        occupied = self.declarations.keys() | self._lemmas.keys()
+        if target in occupied or target.startswith("logic.") or len(target.encode()) > 128:
+            target = "legacy.target"
+            while target in occupied:
+                target += "."
+        self._checked_theorem(target, bundle["proof"], self.formula(bundle["target"], self._scope))
+        return w.encode(list(self.declarations.values()), target, program_ref=program_ref)
+
+    def _validate_statements(self, bundle):
+        symbols = {entry["id"]: entry["sort"] for entry in bundle["declarations"]}
+        functions = {entry["id"]: entry for entry in bundle.get("functions", [])}
+
+        def infer(node, bound):
+            tag = node["tag"]
+            def expect(key, sort):
+                actual = infer(node[key], bound)
+                if actual is not None and sort is not None and actual != sort:
+                    raise TranslationError(f"legacy {tag} expects {sort}, got {actual}")
+
+            if tag == "symbol":
+                if node["id"] not in symbols:
+                    raise TranslationError(f"undeclared legacy symbol {node['id']!r}")
+                return symbols[node["id"]]
+            if tag == "bound":
+                return bound[-1 - _index(bound, node["index"])]
+            if tag in {"forall", "exists"}:
+                actual = infer(node["body"], (*bound, node["sort"]))
+                if actual not in {"prop", None}:
+                    raise TranslationError("legacy quantifier body must be a proposition")
+                return "prop"
+            if tag == "eq":
+                expect("right", infer(node["left"], bound))
+                return "prop"
+            if tag == "app":
+                declaration = functions.get(node["id"])
+                if declaration is None or len(node["args"]) != len(declaration["params"]):
+                    raise TranslationError("unknown legacy function or incorrect argument count")
+                for arg, sort in zip(node["args"], declaration["params"], strict=True):
+                    if infer(arg, bound) not in {sort, None}:
+                        raise TranslationError("legacy function argument sort mismatch")
+                return declaration["result"]
+            rule = _SORT_RULES.get(tag)
+            if rule is None:
+                return None
+            result, fields = rule
+            for key, sort in fields:
+                expect(key, sort)
+            return result
+
+        statements = [bundle["target"]]
+        statements.extend(entry["statement"] for key in ("custom_axioms", "lemmas")
+                          for entry in bundle[key])
+        for statement in statements:
+            if infer(statement, ()) not in {"prop", None}:
+                raise TranslationError("legacy statement must be a proposition")
+
+    def _bundle_declarations(self, key):
+        if self.bundle.get(key):
+            if key not in self.bundle_handlers:
+                raise TranslationError(f"no bundle handler for {key}")
+            self.bundle_handlers[key](self, self.bundle[key], self._scope)
+
+    def _block(self, node, scope):
+        steps = node["steps"]
+        result = _index(steps, node["result"])
+        entries = {}
+        active = set()
+        bindings = []
+        current = replace(scope, block=())
+
+        def visit(index):
+            nonlocal current
+            _index(steps, index)
+            if index in entries:
+                return
+            if index in active:
+                raise TranslationError("cyclic proof block")
+            active.add(index)
+            for dependency in _step_dependencies(steps[index]):
+                visit(dependency)
+            active.remove(index)
+            proof = self.proof(steps[index], current)
+            entries[index] = (current.depth, proof.type, proof.level)
+            bindings.append(proof)
+            current = replace(current, depth=current.depth + 1, block=tuple(entries.items()))
+
+        visit(result)
+        selected = current.reference(entries[result])
+        term, type_ = selected.term, selected.type
+        for binding in reversed(bindings):
+            term = w.app(w.lam(binding.type, term), binding.term)
+            type_ = w.instantiate(type_, binding.term)
+        return Proof(term, type_, selected.level)
+
+
+def _step_dependencies(node):
+    if isinstance(node, list):
+        for item in node:
+            yield from _step_dependencies(item)
+    elif isinstance(node, dict):
+        if node.get("tag") == "step_ref":
+            yield node["index"]
+        elif node.get("tag") != "block":
+            for value in node.values():
+                yield from _step_dependencies(value)
+
+
+_TERM_FIELDS = {
+    **dict.fromkeys("add sub mul div eq le lt and or implies".split(), "left:T right:T"),
+    **dict.fromkeys("neg not".split(), "operand:T"),
+    **dict.fromkeys("len sorted".split(), "seq:T"),
+    **dict.fromkeys("forall exists".split(), "name:s sort:S body:T"),
+    "nth": "seq:T index:T", "pow": "base:T exponent:u", "false": "",
+    "bound": "index:n", "symbol": "id:s", "int": "value:s", "app": "id:s args:Ts",
+    "value": "op:s args:Ts",
+}
+
+_PROOF_FIELDS = {
+    **dict.fromkeys("axiom_ref theorem_ref recursor_base program_ref".split(), "id:s"),
+    **dict.fromkeys("not_intro and_elim_l and_elim_r symm".split(), "proof:P"),
+    **dict.fromkeys("and_intro trans".split(), "left:P right:P"),
+    **dict.fromkeys("or_intro_l or_intro_r".split(), "proof:P other:T"),
+    "implies_intro": "binder:s premise:T body:P", "implies_elim": "implication:P premise:P",
+    "or_elim": "proof:P binder:s left:P right:P", "not_elim": "negation:P premise:P",
+    "ex_falso": "proof:P conclusion:T", "hyp_ref": "binder:s", "refl": "term:T",
+    "congr": "context:T proof:P", "forall_intro": "name:s sort:S body:P",
+    "forall_elim": "proof:P term:T", "exists_intro": "goal:T witness:T proof:P",
+    "exists_elim": "proof:P name:s binder:s body:P", "eq_subst": "equality:P context:T proof:P",
+    "induction": "bound:T name:s predicate:T base:P step:P",
+    "least": "bound:T name:s predicate:T nonempty:P", "recursor_step": "id:s argument:T proof:P",
+    "core_law": "id:s args:Ts", "block": "steps:Ps result:n", "step_ref": "index:n",
+    "linear": "conclusion:T terms:Ls", "have": "binder:s statement:T proof:P body:P",
+    "note": "text:s body:P",
+}
+
+
+_SORT_RULES = {
+    **dict.fromkeys(("add", "sub", "mul", "div"), ("int", (("left", "int"), ("right", "int")))),
+    **dict.fromkeys(("le", "lt"), ("prop", (("left", "int"), ("right", "int")))),
+    **dict.fromkeys(("and", "or", "implies"), ("prop", (("left", "prop"), ("right", "prop")))),
+    "int": ("int", ()), "false": ("prop", ()),
+    "not": ("prop", (("operand", "prop"),)), "neg": ("int", (("operand", "int"),)),
+    "pow": ("int", (("base", "int"),)), "len": ("int", (("seq", "seq"),)),
+    "nth": ("int", (("seq", "seq"), ("index", "int"))), "sorted": ("prop", (("seq", "seq"),)),
+}
+
+
+def _object(value, fields, optional=()):
+    if not isinstance(value, dict) or not set(fields) <= value.keys() <= set(fields) | set(optional):
+        raise TranslationError(f"invalid legacy object, expected fields {', '.join(fields)}")
+
+
+def _validate(value, kind, term_schema, proof_schema, sorts):
+    if kind in {"Ts", "Ps", "Ls", "Ss"}:
+        if not isinstance(value, list):
+            raise TranslationError("expected a legacy array")
+        for item in value:
+            _validate(item, kind[0], term_schema, proof_schema, sorts)
+    elif kind in {"T", "P", "L"}:
+        if kind == "L":
+            _object(value, ("binder", "coefficient"))
+            for item in value.values():
+                _validate(item, "s", term_schema, proof_schema, sorts)
+            return
+        schema = term_schema if kind == "T" else proof_schema
+        tag = value.get("tag") if isinstance(value, dict) else None
+        if not isinstance(tag, str) or tag not in schema:
+            raise TranslationError(f"unknown legacy syntax {tag!r}")
+        fields = dict(field.split(":") for field in schema[tag].split())
+        _object(value, ("tag", *fields))
+        for key, field_kind in fields.items():
+            _validate(value[key], field_kind, term_schema, proof_schema, sorts)
+    elif kind == "s" and not isinstance(value, str):
+        raise TranslationError("expected a legacy string")
+    elif kind == "S" and (not isinstance(value, str) or value not in sorts):
+        raise TranslationError(f"invalid legacy sort {value!r}")
+    elif kind in {"n", "u"}:
+        limit = 2**32 if kind == "u" else 2**64
+        if type(value) is not int or not 0 <= value < limit:
+            raise TranslationError("invalid unsigned legacy integer")
+
+
+def _validate_bundle(bundle, term_schema, proof_schema, sort_handlers):
+    from logos.core_laws import LAWS
+
+    sorts = {"int", "prop", "seq", "pair"} | sort_handlers.keys()
+
+    def validate(value, kind):
+        _validate(value, kind, term_schema, proof_schema, sorts)
+
+    _object(bundle, ("format", "theory", "declarations", "custom_axioms",
+                     "lemmas", "target", "proof"),
+            ("name", "functions", "programs", "annotations"))
+    if (bundle["format"], bundle["theory"]) != ("logos-proof-v1", "logos-core-v1"):
+        raise TranslationError("unsupported legacy proof format or theory")
+    if bundle.get("name") is not None:
+        validate(bundle["name"], "s")
+    ids = set(LAWS)
+    for key, fields, optional in (
+        ("declarations", {"id": "s", "name": "s", "sort": "S"}, ()),
+        ("custom_axioms", {"id": "s", "statement": "T"}, ()),
+        ("lemmas", {"id": "s", "statement": "T", "proof": "P"}, ()),
+        ("functions", {"id": "s", "name": "s", "params": "Ss", "result": "S"},
+         ("body", "recursor")),
+        ("programs", {"id": "s"}, None),
+    ):
+        entries = bundle.get(key, [])
+        if not isinstance(entries, list):
+            raise TranslationError(f"expected an array for {key}")
+        for entry in entries:
+            _object(entry, fields, optional if optional is not None else (entry if isinstance(entry, dict) else ()))
+            for field, kind in fields.items():
+                validate(entry[field], kind)
+            id_ = entry["id"]
+            if not id_ or id_ in ids:
+                raise TranslationError(f"empty, duplicate or reserved legacy ID {id_!r}")
+            ids.add(id_)
+            if key == "functions":
+                if entry.get("body") is not None:
+                    validate(entry["body"], "T")
+                if entry.get("recursor") is not None:
+                    _object(entry["recursor"], ("base", "step"))
+                    for term in entry["recursor"].values():
+                        validate(term, "T")
+                if entry.get("body") is not None and entry.get("recursor") is not None:
+                    raise TranslationError("function has both a body and a recursor")
+    annotations = bundle.get("annotations", {})
+    _object(annotations, (), ("claim", "strategy", "contract"))
+    for key in ("claim", "strategy"):
+        if annotations.get(key) is not None:
+            validate(annotations[key], "s")
+    contract = annotations.get("contract", [])
+    if not isinstance(contract, list):
+        raise TranslationError("expected a legacy contract array")
+    for clause in contract:
+        _object(clause, ("kind", "name"), ("line",))
+        validate(clause["kind"], "s")
+        validate(clause["name"], "s")
+        if clause.get("line") is not None:
+            validate(clause["line"], "n")
+    validate(bundle["target"], "T")
+    validate(bundle["proof"], "P")

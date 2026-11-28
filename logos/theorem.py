@@ -6,7 +6,7 @@ from logos.helpers import normalize_order
 from logos.goal import Goal
 from logos.runner import run, TacticFailed
 from logos.portable import (
-    LogosProofError, ProofReceipt, artifact_bytes, inspect_artifact,
+    FORMAT, LogosProofError, ProofReceipt, artifact_bytes, inspect_artifact,
     statement_declarations, verify_artifact,
 )
 
@@ -50,6 +50,8 @@ class _Proof:
         self._evidence = None
         self._evidence_key = None
         self._checked_spec = None
+        self._checked_format = FORMAT
+        self._translator_factory = None
         self._claim = None
         self._strategy = None
 
@@ -151,7 +153,8 @@ class _Proof:
             self._revalidate()
             current = artifact_bytes(
                 self.name, self.statement, self.declarations, self._evidence,
-                annotations=self._annotations(),
+                annotations=self._annotations(), format=self._checked_format,
+                translator=self._translator_factory() if self._translator_factory else None,
             )
             same_spec = _matches_spec(self._proof_spec, self._checked_spec)
         except (LogosProofError, TypeError, RecursionError):
@@ -241,9 +244,9 @@ class Theorem(_Proof):
         status = "certified" if self.certified else "unverified"
         return f"Theorem[{status}]({self.name!r})"
 
-    def check(self):
+    def check(self, **options):
         """Check this theorem now and certify its actual evidence."""
-        return check(self)
+        return check(self, **options)
 
 
 def _build_from_fn(fn, cls):
@@ -298,10 +301,12 @@ class _GroundProof(_Proof):
         self._proof_spec = proof
 
 
-def check(thm):
+def check(thm, *, format=FORMAT, strict=False, translator_factory=None):
     """Run the tactics and certify their actual evidence with the Rust checker."""
     declaration = getattr(thm, "__logos_function__", None)
     if declaration is not None:
+        if format != FORMAT or strict or translator_factory is not None:
+            raise LogosProofError("select program proof checking through its domain provider")
         return declaration.check()
     if not isinstance(thm, _Proof):
         raise TypeError(
@@ -319,9 +324,12 @@ def check(thm):
         evidence = thm._compile_evidence(force_run=True)
         artifact = artifact_bytes(
             name, statement, declarations, evidence, refresh_lemmas=True,
-            annotations=thm._annotations(),
+            annotations=thm._annotations(), format=format,
+            translator=translator_factory() if translator_factory else None,
         )
-        receipt = verify_artifact(artifact)
+        receipt = verify_artifact(artifact, strict=True) if strict else verify_artifact(artifact)
+        thm._checked_format = format
+        thm._translator_factory = translator_factory
         thm._checked_spec = saved_spec
         thm._evidence = evidence
         thm._receipt = receipt

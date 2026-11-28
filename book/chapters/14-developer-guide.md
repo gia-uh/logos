@@ -631,3 +631,13 @@ The tactic is a certificate builder, not a decision procedure. It closes overlap
 
 After attempting the exercises, compare your argument with the
 [instructor proofs and counterexample tests](https://github.com/gia-uh/logos/blob/main/tests/test_developer_guide.py).
+
+### Foundation v2 integration
+
+The internal `LegacyTranslator` uses `Scope` to track legacy term binders
+and their positions among wire binders. A `TypedTerm` or `Proof` carries its
+inferred type for use during elaboration. `Logic` installs concrete
+predicative families. A `TranslationError` reports unsupported or ill-scoped
+source evidence. The
+[portable proof format](../../docs/portable-proof-format.md#predicative-foundation-artifacts)
+describes protocol selection, providers and the native verification boundary.

@@ -1,0 +1,113 @@
+import json
+from pathlib import Path
+import shutil
+
+import pytest
+
+import logos
+from logos.foundation_v2 import wire
+from logos.portable import LogosProofError, import_artifact, verify_artifact
+from logos.tactics import assumption, intro
+
+
+@pytest.fixture(autouse=True)
+def require_foundation_checker():
+    if shutil.which("logos") is None:
+        pytest.skip("install the native logos checker")
+
+
+def node(tag, **fields):
+    return {"tag": tag, **fields}
+
+
+def bundle(target, proof, **fields):
+    return json.dumps({
+        "format": logos.portable.FORMAT, "theory": logos.portable.THEORY,
+        "declarations": [], "custom_axioms": [], "lemmas": [],
+        "target": target, "proof": proof, **fields,
+    }).encode()
+
+
+def test_authoring_selection_checks_and_exports_v2(tmp_path):
+    proposition = logos.var("P", bool)
+    proof = logos.prove(proposition >> proposition, [intro("hyp"), assumption()])
+    assert logos.check(proof, format=wire.FORMAT, strict=True) is proof
+    receipt = logos.export_proof(proof, tmp_path / "proof.logos")
+    assert json.loads(receipt.artifact)["format"] == wire.FORMAT
+    assert "## Reachable postulates\n\nNone." in proof.inspect()
+    proof.declarations = ()
+    assert proof.receipt is None
+
+
+def test_quantifier_instantiation_ignores_proof_binders_in_legacy_scope():
+    p = node("bound", index=0)
+    q = node("bound", index=1)
+    quantified = node("forall", name="X", sort="prop",
+                      body=node("implies", left=p, right=p))
+    identity = node("forall_intro", name="X", sort="prop", body=node(
+        "implies_intro", binder="x", premise=p, body=node("hyp_ref", binder="x"),
+    ))
+    target = node("forall", name="X", sort="prop", body=node(
+        "implies", left=p, right=node("forall", name="X", sort="prop", body=q),
+    ))
+    proof = node("forall_intro", name="X", sort="prop", body=node(
+        "implies_intro", binder="p", premise=p, body=node(
+            "forall_intro", name="X", sort="prop", body=node(
+                "implies_elim", implication=node("forall_elim", proof=identity, term=q),
+                premise=node("hyp_ref", binder="p"),
+            ),
+        ),
+    ))
+    verify_artifact(import_artifact(bundle(target, proof)), strict=True)
+    # Selecting the inner proposition captures a different binder.
+    proof["body"]["body"]["body"]["implication"]["term"] = p
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(import_artifact(bundle(target, proof)), strict=True)
+
+
+def test_equality_transport_and_forward_dag_reference():
+    a = node("symbol", id="a")
+    b = node("symbol", id="b")
+    eq = node("eq", left=a, right=b)
+    hypothesis = node("hyp_ref", binder="e")
+    step1 = node("symm", proof=hypothesis)
+    step0 = node("trans", left=hypothesis, right=node("step_ref", index=1))
+    step2 = node("eq_subst", equality=node("step_ref", index=0),
+                 context=node("eq", left=a, right=node("bound", index=0)),
+                 proof=node("refl", term=a))
+    proof = node("implies_intro", binder="e", premise=eq, body=node(
+        "block", steps=[step0, step1, step2], result=2,
+    ))
+    target = node("implies", left=eq, right=node("eq", left=a, right=a))
+    declarations = [{"id": i, "name": "same", "sort": "prop"} for i in ("a", "b")]
+    verify_artifact(import_artifact(bundle(target, proof, declarations=declarations)), strict=True)
+    step0["right"]["index"] = 2
+    with pytest.raises(LogosProofError, match="cyclic proof block"):
+        import_artifact(bundle(target, proof, declarations=declarations))
+
+
+@pytest.mark.parametrize("fixture", ["dependencies", "unused-invalid-lemma"])
+def test_only_reachable_axioms_affect_strict_policy(fixture):
+    directory = Path(__file__).resolve().parents[1] / "checker/tests/fixtures/portable"
+    artifact = import_artifact((directory / f"{fixture}.logos").read_bytes())
+    assert verify_artifact(artifact)
+    with pytest.raises(LogosProofError) as denied:
+        verify_artifact(artifact, strict=True)
+    assert denied.value.details["exit_code"] == 3
+    assumptions = denied.value.details["judgment"]["assumptions"]
+    assert [(a["id"], a["origin"]) for a in assumptions] == [("A", "declared v1 custom axiom: A")]
+
+
+def test_invalid_declared_but_unselected_lemma_statement_is_rejected():
+    invalid = node("bound", index=0)
+    with pytest.raises(LogosProofError, match="out-of-scope index"):
+        import_artifact(bundle(
+            node("eq", left=node("false"), right=node("false")),
+            node("refl", term=node("false")),
+            lemmas=[{"id": "unused", "statement": invalid, "proof": node("hyp_ref", binder="x")}],
+        ))
+
+
+def test_duplicate_fields_are_rejected_before_import():
+    with pytest.raises(LogosProofError, match="duplicate JSON member"):
+        import_artifact(b'{"format":"logos-proof-v1","format":"logos-proof-v1"}')

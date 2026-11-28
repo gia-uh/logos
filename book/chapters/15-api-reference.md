@@ -296,7 +296,7 @@ With an expression and explicit tactics, return an anonymous proof for `check` t
 
 Import with `from logos import check`.
 
-`check(thm)`
+`check(thm, *, format=FORMAT, strict=False, translator_factory=None)`
 
 Run the proof and certify its evidence with the Rust checker. Return the theorem, anonymous proof, or checked Python function. Missing proofs, unclosed goals and rejected evidence raise `LogosProofError`.
 
@@ -316,7 +316,7 @@ Attach tactics as positional arguments or as a list, and return the theorem. As 
 
 ### Theorem.check
 
-`check()` on `Theorem`.
+`check(**options)` on `Theorem`.
 
 Check this theorem now and certify its actual evidence.
 
