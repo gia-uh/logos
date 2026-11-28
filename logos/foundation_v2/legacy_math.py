@@ -35,6 +35,47 @@ def _registry():
     )
 
 
+def _logic_references(value):
+    if isinstance(value, dict):
+        if value.get("tag") == "global" and value["id"].startswith("logic."):
+            yield value["id"]
+        else:
+            for child in value.values():
+                yield from _logic_references(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _logic_references(child)
+
+
+def _prepare_logic(translator, reference):
+    _, name, *parts = reference.split(".")
+    widths = {"False": 0, "True": 0, "Eq": 1, "And": 2, "Or": 2, "Exists": 2,
+              "Not": 1, "Implies": 2}
+    if name not in widths:
+        return
+    width = widths[name]
+    levels = tuple(map(int, parts[:width]))
+    match name:
+        case "False":
+            family = translator.logic.false()
+        case "True":
+            family = translator.logic.unit()
+        case "Eq":
+            family = translator.logic.equality(*levels)
+        case "And" | "Or":
+            family = translator.logic.pair(*levels, sum_=name == "Or")
+        case "Exists":
+            family = translator.logic.exists(*levels)
+        case "Not":
+            translator._arrow(w.var(0), levels[0])
+            return
+        case "Implies":
+            translator._arrow(w.var(0), levels[0], w.var(0), levels[1])
+            return
+    if parts[width:width + 1] == ["elim"]:
+        translator.logic.eliminate(family, int(parts[width + 1]))
+
+
 def require(translator, name):
     if name in translator.required_math_names:
         return w.global_(name)
@@ -51,6 +92,9 @@ def require(translator, name):
         members.update(member["id"] for member in declaration.get("eliminators", ()))
     if name not in members:
         raise TranslationError(f"no checked native declaration for {name!r}")
+    shared = set(_logic_references(declarations)) - members
+    for reference in sorted(shared):
+        _prepare_logic(translator, reference)
     for declaration in declarations:
         translator.add(declaration)
     translator.required_math_names.update(members)
@@ -118,8 +162,6 @@ def _law(translator, node, scope):
     claim, level = translator.formula(syntax, local)
     for index in range(len(arguments) - 1, -1, -1):
         claim = w.instantiate(claim, w.lift(arguments[index], index))
-    translator.logic.eliminate(translator.logic.equality(0), 0)
-    translator.logic.eliminate(translator.logic.false(), 0)
     provider_name = name
     if name == "not_lt_le" and _is_zero(node["args"][1]):
         provider_name = "not_lt_zero_le"
@@ -136,7 +178,6 @@ def _sequence_equality(translator, node, scope):
     arity = int(name != "seq_empty_len")
     if len(args) != arity:
         raise TranslationError(f"wrong argument count for legacy unit-sequence law {name!r}")
-    translator.logic.equality(0)
     head = require(translator, name)
     claim = translator.declarations[name]["type"]
     if args:
@@ -149,29 +190,37 @@ def _is_zero(node):
 
 
 def _signed_induction(translator, node, scope):
-    if not _is_zero(node["bound"]):
-        raise TranslationError("no checked native signed induction for this lower bound")
     integer, _ = translator.sort("int", scope)
-    zero = translator.term(node["bound"], scope).term
+    bound = translator.term(node["bound"], scope).term
+    at_zero = _is_zero(node["bound"])
     predicate, level = translator.formula(node["predicate"], scope.value(integer, 0))
     if level != 0:
         raise TranslationError("checked native signed induction requires a level-zero predicate")
+    if at_zero:
+        induction = require(translator, "Int.inductFromZero")
+        to_le = require(translator, "not_lt_zero_le")
+        to_not_lt = require(translator, "zero_le_not_lt")
+        parameters = ()
+    else:
+        induction = require(translator, "Int.inductFrom")
+        to_le = require(translator, "not_lt_le")
+        to_not_lt = require(translator, "le_not_lt")
+        parameters = (bound,)
     base = translator.proof(node["base"], scope)
     step = translator.proof(node["step"], scope)
-    if step.type["tag"] != "pi" or step.type["domain"] != integer:
+    step_type = translator._unfold_function_type(step.type)
+    if step_type["tag"] != "pi" or step_type["domain"] != integer:
         raise TranslationError("signed induction step must universally quantify an integer")
-    translator.logic.eliminate(translator.logic.equality(0), 0)
-    translator.logic.eliminate(translator.logic.false(), 0)
-    induction = require(translator, "Int.inductFromZero")
-    to_le = require(translator, "not_lt_zero_le")
-    to_not_lt = require(translator, "zero_le_not_lt")
-    le = w.app(require(translator, "Int.le"), zero, w.var(0))
-    lt = w.app(require(translator, "Int.lt"), w.var(0), zero)
+    le = w.app(require(translator, "Int.le"), w.lift(bound), w.var(0))
+    lt = w.app(require(translator, "Int.lt"), w.var(0), w.lift(bound))
     not_lt = translator._arrow(lt, 0)
-    step_at_i = w.app(w.lift(step.term, 2), w.var(1), w.app(to_not_lt, w.var(1), w.var(0)))
+    lower, i, proof = w.lift(bound, 2), w.var(1), w.var(0)
+    step_evidence = w.app(to_not_lt, i, proof) if at_zero else w.app(to_not_lt, lower, i, proof)
+    conclusion_evidence = w.app(to_le, i, proof) if at_zero else w.app(to_le, i, lower, proof)
+    step_at_i = w.app(w.lift(step.term, 2), i, step_evidence)
     adapted_step = w.lam(integer, w.lam(le, step_at_i))
-    checked = w.app(induction, w.lam(integer, predicate), base.term, adapted_step)
-    conclusion = w.app(w.lift(checked, 2), w.var(1), w.app(to_le, w.var(1), w.var(0)))
+    checked = w.app(induction, *parameters, w.lam(integer, predicate), base.term, adapted_step)
+    conclusion = w.app(w.lift(checked, 2), i, conclusion_evidence)
     return Proof(w.lam(integer, w.lam(not_lt, conclusion)),
                  w.pi(integer, translator._arrow(not_lt, 0, predicate, 0)), 0)
 
@@ -235,13 +284,11 @@ def _order_contradiction(translator, premises, scope):
         (kind, lower, upper), le_proof = other
         zero = translator.term({"tag": "int", "value": "0"}, scope).term
         if kind == "le" and upper == left and lower == right == zero:
-            translator.logic.eliminate(false, 0)
             bridge = require(translator, "zero_le_not_lt")
             return Proof(w.app(bridge, left, le_proof.term, lt_proof.term), false, 0)
     _, start, _ = comparisons[0]
     claim = w.app(require(translator, "Int.lt"), start, start)
     cycle = _order_chain(translator, premises, claim, 0)
-    translator.logic.eliminate(false, 0)
     irreflexive = require(translator, "lt_irrefl")
     return Proof(w.app(irreflexive, start, cycle.term), false, 0)
 
