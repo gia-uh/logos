@@ -5,7 +5,7 @@ import re
 
 from . import wire as w
 from .legacy_functions import _bind_functions, _call
-from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm
+from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm, _spine
 
 
 _OPERATIONS = {
@@ -37,7 +37,7 @@ def _registry():
 def require(translator, name):
     try:
         from .arithmetic import _required_declarations
-        declarations = _required_declarations(_registry(), (name,))
+        declarations = _required_declarations(translator.math_registry(), (name,))
     except ModuleNotFoundError as error:
         if error.name != f"{__package__}.arithmetic":
             raise
@@ -99,6 +99,8 @@ def _law_schema(name):
 
 def _law(translator, node, scope):
     name = node["id"]
+    if name in {"seq_empty_len", "seq_singleton_len", "seq_singleton_at"}:
+        return _sequence_equality(translator, node, scope)
     syntax, formals = _law_schema(name)
     arguments = [translator.term(argument, scope).term for argument in node["args"]]
     if len(arguments) != len(formals):
@@ -120,6 +122,20 @@ def _law(translator, node, scope):
     if translator.declarations[provider_name]["kind"] != "theorem":
         raise TranslationError(f"no checked native theorem for legacy law {name!r}")
     return Proof(w.app(head, *arguments), claim, level)
+
+
+def _sequence_equality(translator, node, scope):
+    name = node["id"]
+    args = [translator.term(argument, scope).term for argument in node["args"]]
+    arity = int(name != "seq_empty_len")
+    if len(args) != arity:
+        raise TranslationError(f"wrong argument count for legacy unit-sequence law {name!r}")
+    translator.logic.equality(0)
+    head = require(translator, name)
+    claim = translator.declarations[name]["type"]
+    if args:
+        claim = w.instantiate(claim["body"], args[0])
+    return Proof(w.app(head, *args), claim, 0)
 
 
 def _is_zero(node):
@@ -157,39 +173,94 @@ def _signed_induction(translator, node, scope):
 def _linear(translator, node, scope):
     goal = node["conclusion"]
     coefficients = node["terms"]
-    if len(coefficients) != 1:
-        raise TranslationError("no checked native linear combination for these coefficients")
-    coefficient = coefficients[0]["coefficient"]
-    if not re.fullmatch(r"[+-]?[0-9]+(?:/[+-]?[0-9]+)?", coefficient):
-        raise TranslationError("invalid legacy linear coefficient")
-    numerator, _, denominator = coefficient.partition("/")
-    if int(numerator) == 0 or int(numerator) != int(denominator or "1"):
-        raise TranslationError("no checked native linear combination for this coefficient")
+    if not coefficients:
+        raise TranslationError("no checked native linear combination without premises")
+    for term in coefficients:
+        coefficient = term["coefficient"]
+        if not re.fullmatch(r"[+-]?[0-9]+(?:/[+-]?[0-9]+)?", coefficient):
+            raise TranslationError("invalid legacy linear coefficient")
+        numerator, _, denominator = coefficient.partition("/")
+        if int(numerator) == 0 or int(numerator) != int(denominator or "1"):
+            raise TranslationError("no checked native linear combination for this coefficient")
+    if goal["tag"] not in {"le", "lt"}:
+        raise TranslationError("no checked native linear combination for this judgment")
+    premises = [translator.proof({"tag": "hyp_ref", "binder": term["binder"]}, scope)
+                for term in coefficients]
+    claim, level = translator.formula(goal, scope)
+    if len(premises) > 1:
+        return _order_chain(translator, premises, claim, level)
+    proof, = premises
+    if proof.type == claim:
+        return proof
+    if goal["tag"] == "lt":
+        left, right = goal["left"], goal["right"]
+        successor = {"tag": "add", "left": left, "right": {"tag": "int", "value": "1"}}
+        return _linear_step(translator, goal, scope, coefficients[0]["binder"],
+                            {**goal, "left": successor}, "path_predecessor_lt", left, right)
     if goal["tag"] == "le" and _is_zero(goal["left"]) and goal["right"]["tag"] == "add":
         successor = goal["right"]
         one = successor["right"]
         if one["tag"] == "int" and int(one["value"]) == 1:
             arg = successor["left"]
-            premise = translator.proof({"tag": "hyp_ref", "binder": coefficients[0]["binder"]}, scope)
-            expected, _ = translator.formula({"tag": "le", "left": goal["left"], "right": arg}, scope)
-            if premise.type != expected:
-                raise TranslationError("linear successor requires the referenced nonnegative premise")
-            claim, level = translator.formula(goal, scope)
-            lemma = require(translator, "zero_le_add_one")
-            return Proof(w.app(lemma, translator.term(arg, scope).term, premise.term), claim, level)
+            return _linear_step(translator, goal, scope, coefficients[0]["binder"],
+                                {**goal, "right": arg}, "zero_le_add_one", arg)
     raise TranslationError("no checked native linear combination for this judgment")
 
 
-def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handlers=None, **options):
+def _order_chain(translator, premises, claim, level):
+    def comparison(term):
+        head, endpoints = _spine(term)
+        if head not in (w.global_("Int.le"), w.global_("Int.lt")) or len(endpoints) != 2:
+            raise TranslationError("linear order chains require integer order premises")
+        return head["id"].split(".")[1], *endpoints
+
+    relationship, start, end = comparison(claim)
+    remaining = [(comparison(premise.type), premise.term) for premise in premises]
+    route = []
+    current = start
+    while remaining:
+        candidates = [i for i, (comparison_, _) in enumerate(remaining) if comparison_[1] == current]
+        if len(candidates) != 1:
+            raise TranslationError("linear witnesses do not form a single order chain")
+        (kind, _, current), proof = remaining.pop(candidates[0])
+        route.append((kind, current, proof))
+    if current != end:
+        raise TranslationError("linear order chain does not reach the conclusion")
+    kind, middle, result = route[0]
+    for next_kind, right, proof in route[1:]:
+        law = f"{kind}_trans" if kind == next_kind else f"{kind}_{next_kind}_trans"
+        result = w.app(require(translator, law), start, middle, right, result, proof)
+        kind = "lt" if "lt" in (kind, next_kind) else "le"
+        middle = right
+    if kind != relationship:
+        if relationship == "lt":
+            raise TranslationError("linear order chain has no strict premise")
+        result = w.app(require(translator, "lt_to_le"), start, end, result)
+    return Proof(result, claim, level)
+
+
+def _linear_step(translator, goal, scope, binder, premise, lemma, *arguments):
+    proof = translator.proof({"tag": "hyp_ref", "binder": binder}, scope)
+    expected, _ = translator.formula(premise, scope)
+    if proof.type != expected:
+        raise TranslationError("no checked native linear combination for the referenced premise")
+    claim, level = translator.formula(goal, scope)
+    values = [translator.term(arg, scope).term for arg in arguments]
+    return Proof(w.app(require(translator, lemma), *values, proof.term), claim, level)
+
+
+def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handlers=None,
+                       math_registry=_registry, abstract_globals=("Int.lt",), **options):
     """Build a translator with the checked arithmetic and sequence handlers."""
-    return LegacyTranslator(
+    translator = LegacyTranslator(
         sort_handlers={"int": _sort, "seq": _sort},
         term_handlers={"int": _literal, "value": _sequence, "app": _call,
-                       **dict.fromkeys(_OPERATIONS, _operation),
-                       **(term_handlers or {})},
+                       **dict.fromkeys(_OPERATIONS, _operation), **(term_handlers or {})},
         proof_handlers={"core_law": _law, "induction": _signed_induction, "linear": _linear,
                         **(proof_handlers or {})},
         bundle_handlers={"functions": _bind_functions, **(bundle_handlers or {})},
-        abstract_globals=("Int.lt",),
+        abstract_globals=abstract_globals,
         **options,
     )
+    translator.math_registry = math_registry
+    return translator

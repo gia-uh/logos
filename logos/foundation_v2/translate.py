@@ -496,9 +496,10 @@ class LegacyTranslator:
             return body
         parameters = {}
         for id_, declaration in self.declarations.items():
-            type_dependencies = _globals(declaration.get("type"))
-            if id_ in used and (id_ in selected or type_dependencies & parameters.keys()):
-                parameters[id_] = declaration["type"]
+            domain = declaration.get("type")
+            if (domain is not None and id_ in used
+                    and (id_ in selected or _globals(domain) & parameters.keys())):
+                parameters[id_] = domain
         if not parameters:
             return body
         names = tuple(parameters)

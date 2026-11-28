@@ -257,3 +257,14 @@ def test_legacy_functions_bind_captures_and_reject_forward_calls():
     with pytest.raises(LogosProofError, match="forward legacy function"):
         verify_artifact(bundle(goal, proof, declarations=declarations,
                                functions=[transparent, opaque]), strict=True)
+
+
+def test_legacy_unit_sequence_equality_replays_with_checked_provider():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    zero = node("int", value="0")
+    empty = node("value", op="empty", args=[])
+    goal = node("eq", left=node("len", seq=empty), right=zero)
+    proof = node("core_law", id="seq_empty_len", args=[])
+    verify_artifact(bundle(goal, proof), strict=True)
+    with pytest.raises(LogosProofError, match="wrong argument count"):
+        verify_artifact(bundle(goal, {**proof, "args": [zero]}), strict=True)
