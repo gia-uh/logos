@@ -1,8 +1,7 @@
 {
   "protocol_version": 1,
   "proof_formats": [
-    "logos-proof-v1",
-    "logos-proof-v2"
+    "logos-proof-v1"
   ],
   "theories": [
     "logos-core-v1"

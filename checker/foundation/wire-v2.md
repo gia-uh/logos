@@ -2,7 +2,10 @@
 
 Run `logos check [--json] [--strict] FILE` or `logos inspect [--json]
 [--strict] FILE` with the installed native checker. Use `-` for stdin.
-Both commands return the same checked judgment for v2. The input is one
+Both commands return the same checked judgment for v2. Discover v2 through
+`logos commands --json` at `foundation_v2`. The top-level discovery fields
+retain the exact legacy protocol 1 inventory for installed v1 clients.
+The input is one
 UTF-8 JSON object. Order of object members does not matter. Arrays are
 ordered. Reject duplicate keys, unknown fields, unknown kinds or tags, trailing
 JSON, and missing required fields. There are no extension or feature switches.
