@@ -496,7 +496,7 @@ struct BlockScope {
     entries: HashMap<usize, (Proposition, String)>,
 }
 
-pub const MAX_ARTIFACT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_ARTIFACT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_STEPS: usize = 25_000;
 const MAX_TRACE_WEIGHT: usize = 64 * 1024 * 1024;
 const MAX_PROGRAMS: usize = 256;
