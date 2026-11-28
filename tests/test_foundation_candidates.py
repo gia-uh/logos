@@ -86,3 +86,30 @@ def test_universal_path_type_forms_in_native_environment(tmp_path):
     )
     artifact = wire.encode([*declarations, claim, identity], identity["id"])
     _check_regenerated_claim(artifact, artifact, checker=Path(checker), cwd=tmp_path)
+
+
+def test_savings_inventory_matches_the_ordered_original_obligations():
+    import hashlib
+
+    evidence = os.environ.get("LOGOS_SAVINGS_CANDIDATE_EVIDENCE")
+    if evidence is None:
+        pytest.skip("set LOGOS_SAVINGS_CANDIDATE_EVIDENCE to the frozen evidence directory")
+    directory = Path(evidence)
+    frozen = _savings_input(directory / "counting.py", directory / "savings-artifact.logos")
+    input_ = json.loads(frozen.proof)
+    inventory = json.loads((Path(__file__).parent / "fixtures/foundation_savings_vcs.json").read_bytes())
+    names = {function["id"]: function["name"] for function in input_["functions"]}
+
+    pairs = [
+        (names[program["function"]], item["id"],
+         hashlib.sha256(json.dumps(item["proof"], sort_keys=True, separators=(",", ":")).encode()).hexdigest())
+        for program in input_["programs"]
+        for item in program["obligations"]
+    ]
+    indexed = [
+        (row["program"], row["obligation"], row["frozen_proof_sha256"])
+        for row in inventory["rows"]
+    ]
+    assert len(indexed) == 57
+    assert indexed == pairs
+    assert {row["proof"] for row in inventory["completed_panel_inputs"]} == set(PANEL_THRESHOLD_LEMMAS)
