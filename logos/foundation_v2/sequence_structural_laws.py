@@ -116,6 +116,34 @@ def _take_drop():
     )
 
 
+def _drop_nth_advance():
+    def bind(binder, body):
+        return binder(_SEQ, lambda xs: binder(_MAGNITUDE, lambda n: binder(
+            _MAGNITUDE, lambda i: body(xs, n, i),
+        )))
+
+    def nth(xs, i):
+        return _app("Seq.nth", xs, _app("Int.nonneg", i))
+
+    def parts(xs, n, i):
+        prefix, suffix = _app("Seq.take", xs, n), _app("Seq.drop", xs, n)
+        return prefix, suffix, _app("Seq.advance", prefix, i)
+
+    def claim(xs, n, i):
+        _, suffix, offset = parts(xs, n, i)
+        return _eq(_INT, nth(xs, offset), nth(suffix, i))
+
+    def proof(xs, n, i):
+        prefix, suffix, offset = parts(xs, n, i)
+        return _transport(
+            _SEQ, _app("Seq.concat", prefix, suffix), xs, _app("Seq.takeDrop", xs, n),
+            lambda joined: _eq(_INT, nth(joined, offset), nth(suffix, i)),
+            _app("Seq.concatNthAdvance", prefix, suffix, i),
+        )
+
+    return _theorem("Seq.dropNthAdvance", bind(_pi, claim), bind(_lambda, proof))
+
+
 def _sequence_structural_law_declarations():
     """Append after the canonical sequence declarations and their step equations."""
     return [
@@ -123,4 +151,5 @@ def _sequence_structural_law_declarations():
         _concat_magnitude_length(),
         _concat_nth_advance(),
         _take_drop(),
+        _drop_nth_advance(),
     ]

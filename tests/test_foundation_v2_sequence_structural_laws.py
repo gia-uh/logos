@@ -2,19 +2,38 @@
 
 import pytest
 
-from logos.foundation_v2.arithmetic import _arithmetic_declarations, _required_declarations
+from logos.foundation_v2.arithmetic import _app, _arithmetic_declarations, _required_declarations, _theorem
+from logos.foundation_v2.arithmetic_compact import _INT, _int_literal, _magnitude_literal
+from logos.foundation_v2.arithmetic_induction import _eq
 from logos.foundation_v2.arithmetic_step import _step_declarations
-from logos.foundation_v2.sequence import _sequence_declarations, _sequence_step_declarations
+from logos.foundation_v2.sequence import _seq_literal, _sequence_declarations, _sequence_step_declarations
 from logos.foundation_v2.sequence_structural_laws import _sequence_structural_law_declarations
 from tests.test_foundation_v2_math import _logic_fixture, _replay
 
 
-@pytest.mark.parametrize("law", ["Seq.concatMagnitudeLength", "Seq.concatNthAdvance", "Seq.takeDrop"])
-def test_structural_sequence_law(tmp_path, law):
-    declarations = (
+def _declarations():
+    return (
         _logic_fixture() + _arithmetic_declarations() + _step_declarations() + _sequence_declarations()
         + _sequence_step_declarations() + _sequence_structural_law_declarations()
     )
-    *dependencies, target = _required_declarations(declarations, (law,))
+
+
+@pytest.mark.parametrize("law", [
+    "Seq.concatMagnitudeLength", "Seq.concatNthAdvance", "Seq.takeDrop", "Seq.dropNthAdvance",
+])
+def test_structural_sequence_law(tmp_path, law):
+    *dependencies, target = _required_declarations(_declarations(), (law,))
     assert target["id"] == law
     _replay(tmp_path, dependencies, target)
+
+
+@pytest.mark.parametrize("expected,exit_code", [(-11, 0), (-12, 1)])
+def test_drop_offset_application(tmp_path, expected, exit_code):
+    xs = _seq_literal([9, 8, -11, 3])
+    target = _theorem(
+        "Test.dropOffsetApplication",
+        _eq(_INT, _app("Seq.nth", xs, _int_literal(2)), _int_literal(expected)),
+        _app("Seq.dropNthAdvance", xs, _magnitude_literal(2), _magnitude_literal(0)),
+    )
+    dependencies = _required_declarations(_declarations(), ("Seq.dropNthAdvance",))
+    _replay(tmp_path, dependencies, target, expected_exit=exit_code)
