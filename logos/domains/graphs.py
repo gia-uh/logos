@@ -45,7 +45,9 @@ from logos.kernel import (
     ProofTerm,
     Refl,
 )
-from logos.portable import LogosProofError, ProofReceipt, artifact_bytes, verify_artifact
+from logos.portable import (
+    LogosProofError, ProofReceipt, _verify_closed_claim, artifact_bytes, verify_artifact,
+)
 
 from .transition_systems import FiniteTransitionSystem, State, _conjunction, _ground
 
@@ -257,18 +259,12 @@ class DirectedGraph:
         expected = json.loads(
             artifact_bytes("finite_graph", statement, (), Refl(Lit(0)))
         )
-        artifact = Path(path).read_bytes()
-        try:
-            bundle = json.loads(artifact)
-        except (ValueError, UnicodeError) as error:
-            raise LogosProofError("invalid finite graph certificate") from error
-        if not isinstance(bundle, dict) or bundle.get("target") != expected["target"]:
-            raise LogosProofError(
-                "certificate statement does not match the graph, query, direction or witness"
-            )
-        if bundle.get("custom_axioms") != []:
-            raise LogosProofError("finite graph certificates require zero custom axioms")
-        return verify_artifact(artifact, strict=True)
+        return _verify_closed_claim(
+            Path(path).read_bytes(), expected["target"],
+            invalid="invalid finite graph certificate",
+            mismatch="certificate statement does not match the graph, query, direction or witness",
+            assumptions="finite graph certificates require zero custom axioms",
+        )
 
     def _statement(self, answer: Reachability) -> tuple[Expr, ProofTerm]:
         return self._certificate(answer, prove=False)

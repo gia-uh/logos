@@ -1,0 +1,578 @@
+import json
+from pathlib import Path
+import shutil
+
+import pytest
+
+import logos
+from logos.foundation_v2 import wire
+from logos.portable import LogosProofError, import_artifact, verify_artifact
+from logos.tactics import assumption, intro
+
+
+@pytest.fixture(autouse=True)
+def require_foundation_checker():
+    if shutil.which("logos") is None:
+        pytest.skip("install the native logos checker")
+
+
+def node(tag, **fields):
+    return {"tag": tag, **fields}
+
+
+def bundle(target, proof, **fields):
+    return json.dumps({
+        "format": logos.portable.FORMAT, "theory": logos.portable.THEORY,
+        "declarations": [], "custom_axioms": [], "lemmas": [],
+        "target": target, "proof": proof, **fields,
+    }).encode()
+
+
+def test_authoring_selection_checks_and_exports_v2(tmp_path):
+    proposition = logos.var("P", bool)
+    proof = logos.prove(proposition >> proposition, [intro("hyp"), assumption()])
+    assert logos.check(proof, strict=True) is proof
+    receipt = logos.export_proof(proof, tmp_path / "proof.logos")
+    assert json.loads(receipt.artifact)["format"] == wire.FORMAT
+    assert "## Reachable postulates\n\nNone." in proof.inspect()
+    proof.declarations = ()
+    assert proof.receipt is None
+
+
+def test_quantifier_instantiation_ignores_proof_binders_in_legacy_scope():
+    p = node("bound", index=0)
+    q = node("bound", index=1)
+    quantified = node("forall", name="X", sort="prop",
+                      body=node("implies", left=p, right=p))
+    identity = node("forall_intro", name="X", sort="prop", body=node(
+        "implies_intro", binder="x", premise=p, body=node("hyp_ref", binder="x"),
+    ))
+    target = node("forall", name="X", sort="prop", body=node(
+        "implies", left=p, right=node("forall", name="X", sort="prop", body=q),
+    ))
+    proof = node("forall_intro", name="X", sort="prop", body=node(
+        "implies_intro", binder="p", premise=p, body=node(
+            "forall_intro", name="X", sort="prop", body=node(
+                "implies_elim", implication=node("forall_elim", proof=identity, term=q),
+                premise=node("hyp_ref", binder="p"),
+            ),
+        ),
+    ))
+    verify_artifact(import_artifact(bundle(target, proof)), strict=True)
+    # Selecting the inner proposition captures a different binder.
+    proof["body"]["body"]["body"]["implication"]["term"] = p
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(import_artifact(bundle(target, proof)), strict=True)
+
+
+def test_equality_transport_and_forward_dag_reference():
+    a = node("symbol", id="a")
+    b = node("symbol", id="b")
+    eq = node("eq", left=a, right=b)
+    hypothesis = node("hyp_ref", binder="e")
+    step1 = node("symm", proof=hypothesis)
+    step0 = node("trans", left=hypothesis, right=node("step_ref", index=1))
+    step2 = node("eq_subst", equality=node("step_ref", index=0),
+                 context=node("eq", left=a, right=node("bound", index=0)),
+                 proof=node("refl", term=a))
+    proof = node("implies_intro", binder="e", premise=eq, body=node(
+        "block", steps=[step0, step1, step2], result=2,
+    ))
+    target = node("implies", left=eq, right=node("eq", left=a, right=a))
+    declarations = [{"id": i, "name": "same", "sort": "prop"} for i in ("a", "b")]
+    verify_artifact(import_artifact(bundle(target, proof, declarations=declarations)), strict=True)
+    step0["right"]["index"] = 2
+    with pytest.raises(LogosProofError, match="cyclic proof block"):
+        import_artifact(bundle(target, proof, declarations=declarations))
+
+
+@pytest.mark.parametrize("fixture", ["dependencies", "unused-invalid-lemma"])
+def test_only_reachable_axioms_affect_strict_policy(fixture):
+    directory = Path(__file__).resolve().parents[1] / "checker/tests/fixtures/portable"
+    artifact = import_artifact((directory / f"{fixture}.logos").read_bytes())
+    assert verify_artifact(artifact)
+    with pytest.raises(LogosProofError) as denied:
+        verify_artifact(artifact, strict=True)
+    assert denied.value.details["exit_code"] == 3
+    assumptions = denied.value.details["judgment"]["assumptions"]
+    assert [(a["id"], a["origin"]) for a in assumptions] == [("A", "declared v1 custom axiom: A")]
+
+
+def test_invalid_declared_but_unselected_lemma_statement_is_rejected():
+    invalid = node("bound", index=0)
+    with pytest.raises(LogosProofError, match="out-of-scope index"):
+        import_artifact(bundle(
+            node("eq", left=node("false"), right=node("false")),
+            node("refl", term=node("false")),
+            lemmas=[{"id": "unused", "statement": invalid, "proof": node("hyp_ref", binder="x")}],
+        ))
+
+
+def test_duplicate_fields_are_rejected_before_import():
+    with pytest.raises(LogosProofError, match="duplicate JSON member"):
+        import_artifact(b'{"format":"logos-proof-v1","format":"logos-proof-v1"}')
+
+
+def test_existential_elimination_rejects_an_escaping_witness():
+    from logos.foundation_v2.translate import LegacyTranslator, TypedTerm
+
+    def integer_sort(translator, _sort, _scope):
+        return translator.logic.unit(), 0
+
+    def integer_literal(translator, node_, scope):
+        assert node_["value"] == "0"
+        unit, level = translator.sort("int", scope)
+        return TypedTerm(translator.logic.constructor(unit, "intro"), unit, level)
+
+    domain = dict(sort_handlers={"int": integer_sort}, term_handlers={"int": integer_literal})
+    x = node("bound", index=0)
+    witness = node("int", value="0")
+    exists = node("exists", name="x", sort="int", body=node("eq", left=x, right=x))
+    introduce = node("exists_intro", goal=exists, witness=witness,
+                     proof=node("refl", term=witness))
+    conclude = node("exists_elim", proof=introduce, name="x", binder="witness",
+                    body=node("refl", term=witness))
+    target = node("eq", left=witness, right=witness)
+    verify_artifact(import_artifact(bundle(target, conclude),
+                                    translator=LegacyTranslator(**domain)), strict=True)
+    conclude["body"]["term"] = x
+    with pytest.raises(LogosProofError, match="local escapes"):
+        import_artifact(bundle(target, conclude), translator=LegacyTranslator(**domain))
+
+
+def test_open_integer_order_cases_fit_native_budget():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+    a, b = (node("symbol", id=name) for name in ("a", "b"))
+    less = node("lt", left=a, right=b)
+    not_less = node("not", operand=less)
+    not_not_less = node("not", operand=not_less)
+    goal = node("implies", left=not_not_less, right=less)
+    case = node("hyp_ref", binder="case")
+    impossible = node("not_elim", negation=node("hyp_ref", binder="nn"), premise=case)
+    proof = node("implies_intro", binder="nn", premise=not_not_less, body=node(
+        "or_elim", binder="case", left=case,
+        right=node("ex_falso", proof=impossible, conclusion=less),
+        proof=node("core_law", id="lt_decidable", args=[a, b]),
+    ))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b")]
+    raw = bundle(goal, proof, declarations=declarations)
+    receipt = verify_artifact(import_artifact(raw), strict=True)
+    assert json.loads(receipt.artifact)["format"] == wire.FORMAT
+
+    proof["body"]["proof"]["args"].reverse()
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(import_artifact(bundle(goal, proof, declarations=declarations)), strict=True)
+
+
+def test_signed_induction_preserves_the_legacy_step_premise():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    zero = node("int", value="0")
+    i = node("bound", index=0)
+    invariant = node("eq", left=zero, right=zero)
+    lower = node("not", operand=node("lt", left=i, right=zero))
+    goal = node("forall", name="i", sort="int", body=node("implies", left=lower, right=invariant))
+    reflexivity = node("refl", term=zero)
+    step = node("forall_intro", name="i", sort="int", body=node(
+        "implies_intro", binder="lower", premise=lower, body=node(
+            "implies_intro", binder="ih", premise=invariant, body=reflexivity,
+        ),
+    ))
+    proof = node("induction", name="i", bound=zero, predicate=invariant, base=reflexivity, step=step)
+    verify_artifact(bundle(goal, proof), strict=True)
+    step["body"]["premise"] = invariant
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+def test_linear_successor_uses_the_referenced_premise_and_coefficient():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    zero, one = (node("int", value=str(value)) for value in range(2))
+    i = node("bound", index=0)
+    premise = node("le", left=zero, right=i)
+    conclusion = node("le", left=zero, right=node("add", left=i, right=one))
+    goal = node("forall", name="i", sort="int", body=node("implies", left=premise, right=conclusion))
+    linear = node("linear", conclusion=conclusion, terms=[{"binder": "ih", "coefficient": "1"}])
+    proof = node("forall_intro", name="i", sort="int", body=node(
+        "implies_intro", binder="ih", premise=premise, body=linear,
+    ))
+    verify_artifact(bundle(goal, proof), strict=True)
+    linear["terms"][0]["coefficient"] = "2"
+    with pytest.raises(LogosProofError, match="linear combination"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+def test_public_cli_imports_and_exports_v2(tmp_path):
+    import subprocess
+    import sys
+
+    fixtures = Path(__file__).resolve().parents[1] / "checker/tests/fixtures/portable"
+    source = fixtures / "dependencies.logos"
+    artifact = verify_artifact(source.read_bytes()).artifact
+    assert json.loads(artifact)["format"] == wire.FORMAT
+    assert "declared v1 custom axiom: A" in logos.portable.inspect_artifact(source.read_bytes())
+
+    cli = [sys.executable, "-m", "logos"]
+    destination = tmp_path / "proof.logos"
+    subprocess.run([*cli, "author", str(source), str(destination)], check=True, capture_output=True)
+    assert destination.read_bytes() == artifact
+    for path in (source, destination):
+        result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True)
+        assert result.returncode == 3
+
+
+def test_public_program_receipt_replays_through_generic_entry_points(tmp_path):
+    import subprocess
+    import sys
+
+    pytest.importorskip("logos.foundation_v2.receipts_program")
+    from book.examples.declarative_calls import first
+
+    assert logos.check(first, strict=True) is first
+    path = tmp_path / "first.logos"
+    receipt = logos.export_proof(first, path)
+    assert verify_artifact(path.read_bytes(), strict=True) == receipt
+    assert first.verify(path) == receipt
+    assert "does not revalidate live source" in logos.portable.inspect_artifact(path.read_bytes())
+    cli = [sys.executable, "-m", "logos"]
+    result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True, check=True)
+    assert b"live source was not revalidated" in result.stdout
+    result = subprocess.run([*cli, "inspect", str(path)], capture_output=True, check=True)
+    assert b"Each theorem was checked by the native foundation checker" in result.stdout
+
+
+def test_legacy_functions_bind_captures_and_reject_forward_calls():
+    symbol = node("symbol", id="P")
+    value = node("bound", index=0)
+    opaque = {"id": "opaque", "name": "opaque", "params": ["prop"], "result": "prop"}
+    opaque_call = node("app", id="opaque", args=[symbol])
+    transparent = {"id": "choose", "name": "choose", "params": ["prop"], "result": "prop",
+                   "body": opaque_call}
+    chosen = node("app", id="choose", args=[value])
+    claim = node("eq", left=chosen, right=opaque_call)
+    goal = node("forall", name="Q", sort="prop", body=claim)
+    proof = node("forall_intro", name="Q", sort="prop", body=node("refl", term=opaque_call))
+    declarations = [{"id": "P", "name": "P", "sort": "prop"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations,
+                           functions=[opaque, transparent]), strict=True)
+    with pytest.raises(LogosProofError, match="forward legacy function"):
+        verify_artifact(bundle(goal, proof, declarations=declarations,
+                               functions=[transparent, opaque]), strict=True)
+
+
+def test_legacy_unit_sequence_equality_replays_with_checked_provider():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    zero = node("int", value="0")
+    empty = node("value", op="empty", args=[])
+    goal = node("eq", left=node("len", seq=empty), right=zero)
+    proof = node("core_law", id="seq_empty_len", args=[])
+    verify_artifact(bundle(goal, proof), strict=True)
+    with pytest.raises(LogosProofError, match="wrong argument count"):
+        verify_artifact(bundle(goal, {**proof, "args": [zero]}), strict=True)
+
+
+@pytest.mark.parametrize("literal", ["+1", " 0", "0_0", "١"])
+def test_legacy_decimal_import_rejects_invalid_literals(literal):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    value = node("int", value=literal)
+    with pytest.raises(LogosProofError, match="invalid signed decimal integer"):
+        verify_artifact(bundle(node("eq", left=value, right=value), node("refl", term=value)))
+
+
+@pytest.mark.parametrize("op, sort, selected", [("first", "seq", "xs"), ("second", "int", "n")])
+def test_legacy_pair_projections_compute_under_universal_binders(op, sort, selected):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    xs, n = (node("symbol", id=name) for name in ("xs", "n"))
+    pair = node("value", op="pair", args=[xs, n])
+    projection = node("value", op=op, args=[pair])
+    value = node("symbol", id=selected)
+    declarations = [{"id": name, "name": name, "sort": tag}
+                    for name, tag in (("xs", "seq"), ("n", "int"))]
+    target = node("eq", left=projection, right=value)
+    verify_artifact(bundle(target, node("refl", term=value), declarations=declarations), strict=True)
+
+
+def test_open_addition_congruence_uses_checked_shared_declaration():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    a, b, c = (node("symbol", id=name) for name in ("a", "b", "c"))
+    i = node("bound", index=0)
+    original = node("add", left=a, right=c)
+    changed = node("add", left=b, right=c)
+    premise = node("eq", left=a, right=b)
+    context = node("eq", left=original, right=node("add", left=i, right=c))
+    goal = node("implies", left=premise, right=node("eq", left=original, right=changed))
+    proof = node("implies_intro", premise=premise, binder="equal", body=node(
+        "eq_subst", equality=node("hyp_ref", binder="equal"), context=context,
+        proof=node("refl", term=original),
+    ))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b", "c")]
+    receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    submitted = json.loads(receipt.artifact)
+    assert any(d["id"] == "logic.congr.0.0" and d["kind"] == "theorem"
+               for d in submitted["declarations"])
+    from logos.foundation_v2.arithmetic import _arithmetic_declarations
+
+    declarations_by_id = {d["id"]: d for d in submitted["declarations"]}
+    assert declarations_by_id["Int.add"] == next(
+        d for d in _arithmetic_declarations() if d["id"] == "Int.add"
+    )
+    integer = wire.global_("Int")
+    add = wire.global_("Int.add")
+    eq = wire.global_("logic.Eq.0")
+    x, y, offset = (wire.var(index) for index in (2, 1, 0))
+    meaning = wire.app(wire.global_("logic.Implies.0.0"), wire.app(eq, integer, x, y),
+                       wire.app(eq, integer, wire.app(add, x, offset), wire.app(add, y, offset)))
+    expected = wire.pi(integer, wire.pi(integer, wire.pi(integer, meaning)))
+    assert declarations_by_id[submitted["target"]]["type"] == expected
+
+
+def test_python_verification_submits_only_native_v2_bytes(monkeypatch):
+    invoke = logos.portable._checker_invoke
+    submitted = []
+
+    def record(executable, arguments, artifact=None):
+        if artifact is not None:
+            submitted.append(json.loads(artifact)["format"])
+        return invoke(executable, arguments, artifact)
+
+    monkeypatch.setattr(logos.portable, "_checker_invoke", record)
+    p = node("false")
+    goal = node("eq", left=p, right=p)
+    verify_artifact(bundle(goal, node("refl", term=p)), strict=True)
+    assert submitted == [wire.FORMAT]
+
+
+def test_legacy_proposition_definition_can_be_used_by_a_logical_eliminator():
+    prop = node("symbol", id="P")
+    definition = {"id": "both", "name": "both", "params": ["prop"], "result": "prop",
+                  "body": node("and", left=prop, right=node("bound", index=0))}
+    application = node("app", id="both", args=[prop])
+    goal = node("implies", left=application, right=prop)
+    proof = node("implies_intro", binder="pair", premise=application, body=node(
+        "and_elim_l", proof=node("hyp_ref", binder="pair"),
+    ))
+    declarations = [{"id": "P", "name": "P", "sort": "prop"}]
+    verify_artifact(bundle(goal, proof, functions=[definition], declarations=declarations), strict=True)
+
+
+def test_linear_contradiction_uses_both_original_bounds():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    integer = node("bound", index=0)
+    zero = node("int", value="0")
+    lower = node("le", left=zero, right=integer)
+    upper = node("lt", left=integer, right=zero)
+    false = node("false")
+    nested = node("implies", left=lower, right=node("implies", left=upper, right=false))
+    goal = node("forall", name="i", sort="int", body=nested)
+    terms = [{"binder": name, "coefficient": "1"} for name in ("hi", "lo")]
+    proof = node("forall_intro", name="i", sort="int", body=node(
+        "implies_intro", binder="lo", premise=lower, body=node(
+            "implies_intro", binder="hi", premise=upper, body=node(
+                "linear", conclusion=false, terms=terms,
+            ),
+        ),
+    ))
+    verify_artifact(bundle(goal, proof), strict=True)
+    terms[0]["binder"] = "lo"
+    with pytest.raises(LogosProofError, match="strict premise"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+def test_selected_invalid_lemma_rejects_while_unused_body_does_not_affect_replay():
+    fixtures = Path(__file__).resolve().parents[1] / "checker/tests/fixtures/portable"
+    selected = (fixtures / "selected-invalid-lemma.logos").read_bytes()
+    unused = (fixtures / "unused-invalid-lemma.logos").read_bytes()
+    assert verify_artifact(unused)
+    with pytest.raises(LogosProofError):
+        verify_artifact(selected)
+    with pytest.raises(LogosProofError) as denied:
+        verify_artifact(unused, strict=True)
+    assert denied.value.details["exit_code"] == 3
+    assert [postulate["id"] for postulate in denied.value.details["judgment"]["assumptions"]] == ["A"]
+
+
+def test_legacy_recursor_provider_checks_definition_and_base_evidence():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    from logos.foundation_v2.legacy_functions import _call
+    from logos.foundation_v2.legacy_math import _legacy_translator
+    from logos.foundation_v2.translate import Proof
+
+    zero = node("int", value="0")
+    recursor = {"id": "zero", "name": "zero", "params": ["int"], "result": "int",
+                "recursor": {"base": zero, "step": zero}}
+    call = node("app", id="zero", args=[zero])
+    goal = node("eq", left=call, right=zero)
+    raw = bundle(goal, node("recursor_base", id="zero"), functions=[recursor])
+
+    def bind(translator, entry, scope, parameters, result):
+        (domain, _), = parameters
+        output, _ = result
+        term = translator.term(entry["recursor"]["base"], scope).term
+        function = translator.add(wire.definition(
+            "test.recursor", wire.pi(domain, output), wire.lam(domain, term),
+        ))
+        return function, ()
+
+    def base(translator, evidence, scope):
+        result = _call(translator, {**call, "id": evidence["id"]}, scope)
+        value = translator.term(zero, scope)
+        return Proof(translator._refl(value), translator._equality(result, value.term), 0)
+
+    translator = _legacy_translator(recursor_handler=bind, proof_handlers={"recursor_base": base})
+    verify_artifact(import_artifact(raw, translator=translator), strict=True)
+    with pytest.raises(LogosProofError, match="no checked native recursor"):
+        import_artifact(raw, translator=_legacy_translator(recursor_handler=None))
+
+
+def test_order_substitution_checks_valid_and_invalid_evidence_for_same_target():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    a, b = (node("symbol", id=name) for name in ("a", "b"))
+    i = node("bound", index=0)
+    less = node("lt", left=a, right=b)
+    equal = node("eq", left=a, right=b)
+    goal = node("implies", left=less, right=node("not", operand=equal))
+    transport = node("eq_subst", equality=node("hyp_ref", binder="equal"),
+                     context=node("lt", left=i, right=b), proof=node("hyp_ref", binder="less"))
+    contradiction = node("not_elim", negation=node("core_law", id="lt_irrefl", args=[b]),
+                         premise=transport)
+    proof = node("implies_intro", binder="less", premise=less, body=node("not_intro", proof=node(
+        "implies_intro", binder="equal", premise=equal, body=contradiction,
+    )))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b")]
+    receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    assert json.loads(receipt.artifact)["format"] == wire.FORMAT
+    transport["proof"] = node("hyp_ref", binder="equal")
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_source_annotations_invalidate_python_receipt_even_when_native_bytes_match():
+    p = logos.var("P", bool)
+    proof = logos.prove(p >> p, [intro("p"), assumption()])
+    logos.check(proof, strict=True)
+    first = proof.receipt
+    proof._claim = "A changed author annotation"
+    assert proof.receipt is None
+    logos.check(proof, strict=True)
+    assert proof.receipt.artifact == first.artifact
+
+
+def test_public_import_checks_recursor_base_and_keeps_calls_opaque():
+    pytest.importorskip("logos.foundation_v2.program_recursion")
+    zero, negative = (node("int", value=value) for value in ("0", "-1"))
+    functions = [{"id": "f", "name": "constant_zero", "params": ["int"], "result": "int",
+                  "recursor": {"base": zero, "step": zero}}]
+    base = node("eq", left=node("app", id="f", args=[zero]), right=zero)
+    proof = node("recursor_base", id="f")
+    verify_artifact(bundle(base, proof, functions=functions), strict=True)
+
+    forged = node("eq", left=node("app", id="f", args=[negative]), right=zero)
+    with pytest.raises(LogosProofError, match="legacy recursor equality requires explicit"):
+        verify_artifact(bundle(forged, node("refl", term=zero), functions=functions), strict=True)
+
+
+def test_historical_recursor_self_call_must_use_immediate_predecessor():
+    pytest.importorskip("logos.foundation_v2.program_recursion")
+    zero = node("int", value="0")
+    index = node("bound", index=0)
+    predecessor = node("bound", index=1)
+    step_body = node("app", id="f", args=[predecessor])
+    functions = [{"id": "f", "name": "same", "params": ["int"], "result": "int",
+                  "recursor": {"base": zero, "step": step_body}}]
+    base = node("eq", left=node("app", id="f", args=[zero]), right=zero)
+    proof = node("recursor_base", id="f")
+    verify_artifact(bundle(base, proof, functions=functions), strict=True)
+
+    step_body["args"] = [index]
+    with pytest.raises(LogosProofError, match="away from its predecessor"):
+        verify_artifact(bundle(base, proof, functions=functions), strict=True)
+
+
+def test_legacy_append_singleton_length_replays_the_original_equation():
+    from logos.foundation_v2 import sequence
+
+    if not hasattr(sequence, "_sequence_singleton_concat_length_declarations"):
+        pytest.skip("install the checked concat length provider")
+    left, element = (node("symbol", id=name) for name in ("xs", "elt"))
+    right = node("value", op="singleton", args=[element])
+    joined = node("value", op="concat", args=[left, right])
+    total = node("add", left=node("len", seq=left), right=node("len", seq=right))
+    goal = node("eq", left=node("len", seq=joined), right=total)
+    proof = node("core_law", id="seq_concat_len", args=[left, right])
+    declarations = [{"id": "xs", "name": "xs", "sort": "seq"},
+                    {"id": "elt", "name": "elt", "sort": "int"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    proof["args"].reverse()
+    with pytest.raises(LogosProofError, match="no checked native concat length"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_source_bound_legacy_archive_is_checked_from_cli_and_python(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from logos.__main__ import _explicit_source
+
+    pytest.importorskip("logos.foundation_v2.program_first_or_zero")
+    archive = os.environ.get("LOGOS_FIRST_OR_ZERO_ARCHIVE")
+    if archive is None:
+        pytest.skip("set the path to the archived first_or_zero proof")
+    source = Path(__file__).resolve().parents[1] / "book/examples/declarative_calls.py"
+    selection = f"{source}:first_or_zero"
+    raw = Path(archive).read_bytes()
+    with pytest.raises(LogosProofError, match="requires its explicit source"):
+        verify_artifact(raw)
+    with _explicit_source(selection) as function:
+        receipt = verify_artifact(raw, strict=True, source=function)
+        assert "revalidated the supplied source" in logos.portable.inspect_artifact(raw, source=function)
+    native = json.loads(receipt.artifact)
+    assert native["target"] == "exact_first_or_zero"
+    assert native["program_ref"]
+    cli = [sys.executable, "-m", "logos"]
+    destination = tmp_path / "first-v2.logos"
+    result = subprocess.run([*cli, "author", "--strict", "--source", selection, "-", str(destination)],
+                            input=raw, capture_output=True, check=True)
+    assert b"live source and obligations were revalidated" in result.stdout
+    checked = subprocess.run([*cli, "check", "--strict", str(destination)], capture_output=True, check=True)
+    assert b"program reference was not revalidated" in checked.stdout
+
+    malformed = json.loads(raw)
+    malformed["proof"]["id"] = "another_program"
+    result = subprocess.run([*cli, "check", "--strict", "--source", selection, "-"],
+                            input=json.dumps(malformed).encode(), capture_output=True)
+    assert result.returncode == 1
+    assert b"archive differs" in result.stderr
+
+    changed_source = tmp_path / source.name
+    changed_source.write_bytes(source.read_bytes().replace(b"return first(xs)", b"return 0"))
+    result = subprocess.run([*cli, "check", "--strict", "--source", f"{changed_source}:first_or_zero", "-"],
+                            input=raw, capture_output=True)
+    assert result.returncode == 1
+    assert b"source differs" in result.stderr
+
+
+def test_linear_literal_comparisons_check_without_inventing_premises():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    left, right = (node("int", value=value) for value in ("-2", "1"))
+    goal = node("lt", left=left, right=right)
+    verify_artifact(bundle(goal, node("linear", conclusion=goal, terms=[])), strict=True)
+    false = node("lt", left=right, right=left)
+    with pytest.raises(LogosProofError, match="linear literal comparison is false"):
+        verify_artifact(bundle(false, node("linear", conclusion=false, terms=[])), strict=True)
+
+
+def test_unused_generated_eliminators_are_omitted_from_native_evidence():
+    from logos.foundation_v2.translate import LegacyTranslator
+
+    false = node("false")
+    goal = node("implies", left=false, right=false)
+    proof = node("implies_intro", premise=false, binder="absurd", body=node(
+        "ex_falso", conclusion=false, proof=node("hyp_ref", binder="absurd"),
+    ))
+    translator = LegacyTranslator()
+    translator.logic.eliminate(translator.logic.false(), 1)
+    artifact = import_artifact(bundle(goal, proof), translator=translator)
+    receipt = verify_artifact(artifact, strict=True)
+    declaration = next(item for item in json.loads(receipt.artifact)["declarations"]
+                       if item["id"] == "logic.False")
+    assert declaration["eliminators"] == [{"id": "logic.False.elim.0", "sort": 0}]

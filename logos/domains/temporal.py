@@ -10,7 +10,9 @@ from types import MappingProxyType
 
 from logos.expr import And, Eq, Expr, Lit, Not, Or
 from logos.kernel import ProofTerm, Refl
-from logos.portable import LogosProofError, ProofReceipt, artifact_bytes, verify_artifact
+from logos.portable import (
+    LogosProofError, ProofReceipt, _verify_closed_claim, artifact_bytes, verify_artifact,
+)
 
 from ._finite import _derive, _truth, budget
 from .transition_systems import FiniteTransitionSystem, State, _conjunction
@@ -100,16 +102,12 @@ class TemporalModel:
         """Rebuild the exact target from the declaration and strictly replay its proof."""
         statement, _ = self._certificate(formula, bound, trace, expect, timeout, prove=False)
         expected = json.loads(artifact_bytes("finite_temporal", statement, (), Refl(Lit(0))))
-        artifact = Path(path).read_bytes()
-        try:
-            bundle = json.loads(artifact)
-        except (ValueError, UnicodeError) as error:
-            raise LogosProofError("invalid temporal certificate") from error
-        if not isinstance(bundle, dict) or bundle.get("target") != expected["target"]:
-            raise LogosProofError("certificate statement does not match the temporal claim")
-        if bundle.get("custom_axioms") != []:
-            raise LogosProofError("temporal certificates require zero custom axioms")
-        return verify_artifact(artifact, strict=True)
+        return _verify_closed_claim(
+            Path(path).read_bytes(), expected["target"],
+            invalid="invalid temporal certificate",
+            mismatch="certificate statement does not match the temporal claim",
+            assumptions="temporal certificates require zero custom axioms",
+        )
 
     def _validate(self, formula: Formula) -> None:
         if not isinstance(formula, Formula):

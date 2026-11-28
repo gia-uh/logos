@@ -28,11 +28,7 @@ from logos.contracts import (
 from logos.define import Function
 from logos.expr import App, Expr, ForallNode, Lit, Var
 from logos.helpers import structural_eq
-from logos.kernel import ProgramRef
-from logos.portable import (
-    LogosProofError, ProofReceipt, artifact_bytes, inspect_artifact,
-    statement_declarations, verify_artifact,
-)
+from logos.portable import LogosProofError
 from logos.programs import Call, If, NamedClause, Program, While, call_statements
 from logos.proofs import ProofSearchError, build_program_obligations
 
@@ -500,29 +496,28 @@ class FunctionDeclaration:
         return program
 
     def artifact(self):
-        if self._receipt is None:
+        receipt = self.receipt
+        if receipt is None:
             raise LogosProofError(
                 f"Function '{self.name}' has no current Rust verification; call .check() first"
             )
-        return self._receipt.artifact
+        return receipt.artifact
 
     @property
     def receipt(self):
+        from logos.foundation_v2.programs import _source_declarations
+        from logos.foundation_v2.receipts_program import _read_program_receipt
+
         receipt = self._receipt
         if receipt is None:
             return None
         try:
-            self.revalidate()
-            program = self.program
-            evidence = ProgramRef(program, self.statement)
-            current = artifact_bytes(
-                self.name, self.statement, statement_declarations(self.statement),
-                evidence, refresh_lemmas=True, annotations=self.annotations(),
-            )
+            current = [source_ref for _, source_ref in _source_declarations(self.fn)]
+            recorded = [_program["source_ref"] for _program in _read_program_receipt(receipt.artifact)]
         except (LogosProofError, LogosContractError, TypeError, RecursionError):
             self._invalidate()
             return None
-        if current != receipt.artifact:
+        if current != recorded:
             self._invalidate()
             return None
         return receipt
@@ -531,36 +526,41 @@ class FunctionDeclaration:
     def certified(self):
         return self.receipt is not None
 
-    def check(self):
+    def _verify_and_store(self, artifact=None):
+        from logos.foundation_v2.receipts_program import _verify_bound_program
+
         self._invalidate()
-        self.revalidate()
-        program = self.ensure_proved()
-        self.statement = program_statement(program)
-        evidence = ProgramRef(program, self.statement)
-        artifact = artifact_bytes(
-            self.name, self.statement, statement_declarations(self.statement),
-            evidence, refresh_lemmas=True, annotations=self.annotations(),
-        )
-        receipt = verify_artifact(artifact)
+        try:
+            receipt, programs = _verify_bound_program(self.fn, artifact=artifact)
+        except (ProofSearchError, ValueError) as error:
+            raise LogosContractError(f"contract of {self.name!r} does not hold: {error}") from error
+        root = programs[-1]
+        self.program.obligations = {item.name: item for item in root.obligations}
         self._receipt = receipt
-        self._checked_artifact = artifact
+        self._checked_artifact = receipt.artifact
         self.fn.certified = True
-        self.fn.program = program
+        self.fn.program = self.program
         self.fn.statement = self.statement
+        return receipt
+
+    def check(self):
+        self._verify_and_store()
         return self.fn
 
+    def verify(self, path):
+        """Replay a stored program receipt against current source and callees."""
+        self._invalidate()
+        return self._verify_and_store(Path(path).read_bytes())
+
     def inspect(self):
+        from logos.foundation_v2.receipts_program import _inspect_program_receipt
+
         receipt = self.receipt
         if receipt is None:
-            if self._receipt is not None:
-                raise LogosProofError(
-                    f"Function '{self.name}' changed; call .check() again"
-                )
             raise LogosProofError(
-                f"Function '{self.name}' has no current Rust verification; call .check() "
-                "first"
+                f"Function '{self.name}' has no current Rust verification; call .check() first"
             )
-        markdown = inspect_artifact(receipt.artifact)
+        markdown = _inspect_program_receipt(receipt.artifact, source_revalidated=True)
         if self.receipt is None:
             raise LogosProofError(
                 f"Function '{self.name}' changed during inspection; call .check() again"
@@ -596,7 +596,7 @@ def program_statement(program: Program):
     from logos.expr import Eq, Implies
 
     equality = Eq(result, App(program.function.name, parameters, program.function))
-    statement = equality if _is_trivial(program.ensures) else Implies(equality, program.ensures)
+    statement = Implies(equality, program.ensures)
     if not _is_trivial(program.requires):
         statement = Implies(program.requires, statement)
     statement = ForallNode(result, statement)
@@ -610,6 +610,7 @@ def _attach(fn, declaration):
     fn.check = declaration.check
     fn.inspect = declaration.inspect
     fn.export = declaration.export
+    fn.verify = declaration.verify
     fn.requires = declaration.clause_decorator("requires")
     fn.ensures = declaration.clause_decorator("ensures")
     fn.invariant = declaration.clause_decorator("invariant")

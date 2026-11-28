@@ -12,6 +12,8 @@ import pytest
 
 import logos
 from logos import LogosProofError
+from logos.foundation_v2 import wire
+from logos.foundation_v2.translate import _spine
 from logos.domains.graphs import (
     DirectedGraph,
     GraphPath,
@@ -59,53 +61,75 @@ def without_loop() -> DirectedGraph:
     )
 
 
+def target_declaration(bundle):
+    return next(item for item in bundle["declarations"] if item["id"] == bundle["target"])
+
+
 def target_rows(artifact: bytes | str) -> list[dict]:
-    """Flatten the portable target without asking the producer for its shape."""
-    bundle = json.loads(artifact)
+    """Flatten the submitted native conjunction without using the graph producer."""
+    def view(node):
+        head, args = _spine(node)
+        name = head["id"]
+        if name == "logic.Eq.0":
+            return {"tag": "eq", "left": args[1], "right": args[2]}
+        if name == "logic.Not.0":
+            return {"tag": "not", "operand": view(args[0])}
+        if name == "logic.False":
+            return {"tag": "false"}
+        tags = {"logic.And.0.0": "and", "logic.Or.0.0": "or", "logic.Implies.0.0": "implies"}
+        return {"tag": tags[name], "left": view(args[0]), "right": view(args[1])}
 
     def leaves(node):
-        if node.get("tag") == "and":
+        if node["tag"] == "and":
             return leaves(node["left"]) + leaves(node["right"])
         return [node]
 
-    return leaves(bundle["target"])
-
-
-def paired_rows(artifact: bytes | str) -> list[tuple[dict, dict]]:
-    bundle = json.loads(artifact)
-
-    def pairs(target, proof):
-        if target.get("tag") == "and":
-            return pairs(target["left"], proof["left"]) + pairs(
-                target["right"], proof["right"]
-            )
-        return [(target, proof)]
-
-    return pairs(bundle["target"], bundle["proof"])
+    return leaves(view(target_declaration(json.loads(artifact))["type"]))
 
 
 def rebuild_without(artifact: bytes | str, index: int) -> bytes:
     """Keep the stamp and every other row, but drop one required target row."""
     bundle = json.loads(artifact)
-    rows = paired_rows(artifact)[:index] + paired_rows(artifact)[index + 1 :]
+    target = target_declaration(bundle)
+    pair = wire.global_("logic.And.0.0")
+    intro = wire.global_("logic.And.0.0.intro")
 
-    def rebuild(pairs):
-        if len(pairs) == 1:
-            return pairs[0]
-        middle = len(pairs) // 2
-        left, right = rebuild(pairs[:middle]), rebuild(pairs[middle:])
-        return (
-            {"tag": "and", "left": left[0], "right": right[0]},
-            {"tag": "and_intro", "left": left[1], "right": right[1]},
-        )
+    def pairs(type_, proof):
+        head, args = _spine(type_)
+        if head != pair:
+            return [(type_, proof)]
+        constructor, values = _spine(proof)
+        assert constructor == intro
+        return pairs(args[0], values[2]) + pairs(args[1], values[3])
 
-    target, proof = rebuild(rows)
-    bundle["target"], bundle["proof"] = target, proof
+    def rebuild(rows):
+        if len(rows) == 1:
+            return rows[0]
+        middle = len(rows) // 2
+        left, right = rebuild(rows[:middle]), rebuild(rows[middle:])
+        return wire.app(pair, left[0], right[0]), wire.app(intro, left[0], right[0], left[1], right[1])
+
+    rows = pairs(target["type"], target["body"])
+    del rows[index]
+    target["type"], target["body"] = rebuild(rows)
     return json.dumps(bundle).encode()
 
 
 def int_equality(node: dict) -> tuple[int, int]:
-    return int(node["left"]["value"]), int(node["right"]["value"])
+    def positive(term):
+        head, args = _spine(term)
+        if head["id"] == "Positive.more":
+            return 8 * positive(args[1]) + int(args[0]["id"].split(".")[-1])
+        return int(head["id"].removeprefix("Positive.last"))
+
+    def integer(term):
+        head, (magnitude,) = _spine(term)
+        sign = head["id"]
+        head, digits = _spine(magnitude)
+        value = 0 if head["id"] == "Magnitude.zero" else positive(digits[0])
+        return value if sign == "Int.nonneg" else -value - 1
+
+    return integer(node["left"]), integer(node["right"])
 
 
 def test_search_returns_shortest_paths_separators_and_zero_edge_self():
@@ -172,12 +196,12 @@ def test_export_and_strict_replay_both_answers(tmp_path):
         receipt = graph.export(answer, path)
         assert graph.verify(answer, path) == receipt
         checked = subprocess.run(
-            [CHECKER, "check", "--strict", str(path)],
+            [CHECKER, "check", "--strict", "--json", str(path)],
             capture_output=True,
             text=True,
             check=True,
         )
-        assert "Verified with 0 custom axioms" in checked.stdout
+        assert json.loads(checked.stdout)["assumptions"] == []
         data = json.loads(
             subprocess.run(
                 [CHECKER, "inspect", "--json", "--strict", str(path)],
@@ -187,8 +211,8 @@ def test_export_and_strict_replay_both_answers(tmp_path):
             ).stdout
         )
         assert data["status"] == "verified"
-        assert data["custom_axioms"] == []
-        assert json.loads(path.read_bytes())["custom_axioms"] == []
+        assert data["assumptions"] == []
+        assert json.loads(path.read_bytes())["format"] == wire.FORMAT
 
 
 def test_export_refuses_an_omitted_successor_and_writes_nothing(tmp_path):
@@ -274,12 +298,12 @@ def test_a_removed_required_row_is_rejected_even_when_the_stamp_remains(tmp_path
     # The reduced conjunction is a different, weaker theorem. Rust still
     # accepts it; only exact target reconstruction rejects the claim.
     checked = subprocess.run(
-        [CHECKER, "check", "--strict", str(path)],
+        [CHECKER, "check", "--strict", "--json", str(path)],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "Verified with 0 custom axioms" in checked.stdout
+    assert json.loads(checked.stdout)["assumptions"] == []
 
     small = DirectedGraph(("s", "m", "t"), (("s", "m"), ("m", "t")))
     reachable = small.explain("s", "t")
@@ -338,12 +362,12 @@ def test_closure_rows_cover_edges_outside_the_separator_too(tmp_path):
     assert rows[-2]["left"]["tag"] == "not"
     assert rows[-1]["right"]["tag"] == "false"
     checked = subprocess.run(
-        [CHECKER, "check", "--strict", str(path)],
+        [CHECKER, "check", "--strict", "--json", str(path)],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "Verified with 0 custom axioms" in checked.stdout
+    assert json.loads(checked.stdout)["assumptions"] == []
 
 
 @needs_checker
@@ -376,20 +400,20 @@ def test_tampered_target_and_custom_axioms_are_rejected(tmp_path):
     original = graph.export(answer, path).artifact
 
     bundle = json.loads(original)
-    bundle["custom_axioms"] = ["untrusted"]
+    bundle["declarations"].append(wire.postulate("untrusted", wire.global_("Int"), "test mutation"))
     path.write_text(json.dumps(bundle))
     with pytest.raises(LogosProofError, match="zero custom axioms"):
         graph.verify(answer, path)
 
     bundle = json.loads(original)
-    bundle["target"] = bundle["target"]["left"]
-    bundle["proof"] = bundle["proof"]["left"]
+    target = target_declaration(bundle)
+    target["type"] = wire.universe(0)
     path.write_text(json.dumps(bundle))
     with pytest.raises(LogosProofError, match="does not match"):
         graph.verify(answer, path)
 
     bundle = json.loads(original)
-    bundle["proof"] = {"tampered": True}
+    target_declaration(bundle)["body"] = {"tampered": True}
     path.write_text(json.dumps(bundle))
     with pytest.raises(LogosProofError, match="Rust logos check failed"):
         graph.verify(answer, path)
@@ -442,16 +466,16 @@ def test_order_increases_and_the_graph_rejects_an_incomplete_order():
 def test_path_order_lemma_is_checked_and_replays_strictly(tmp_path):
     assert check_all() == (path_order_lemma,)
     assert path_order_lemma.certified
-    assert "Uses zero custom axioms." in path_order_lemma.inspect()
+    assert "## Reachable postulates\n\nNone." in path_order_lemma.inspect()
     path = tmp_path / "path-order.logos"
     logos.export_proof(path_order_lemma, path)
     checked = subprocess.run(
-        [CHECKER, "check", "--strict", str(path)],
+        [CHECKER, "check", "--strict", "--json", str(path)],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "Verified with 0 custom axioms" in checked.stdout
+    assert json.loads(checked.stdout)["assumptions"] == []
     inspected = json.loads(
         subprocess.run(
             [CHECKER, "inspect", "--json", "--strict", str(path)],
@@ -461,7 +485,7 @@ def test_path_order_lemma_is_checked_and_replays_strictly(tmp_path):
         ).stdout
     )
     assert inspected["status"] == "verified"
-    assert inspected["custom_axioms"] == []
+    assert inspected["assumptions"] == []
 
 
 def test_the_standalone_fixture_imports_and_answers_without_a_chapter():
@@ -505,12 +529,32 @@ def test_standalone_demo_exports_and_replays_from_any_directory(tmp_path):
     run("--verify-unreachable", str(unreachable))
     for path in (reachable, unreachable):
         checked = subprocess.run(
-            [CHECKER, "check", "--strict", str(path)],
+            [CHECKER, "check", "--strict", "--json", str(path)],
             capture_output=True,
             text=True,
             check=True,
         )
-        assert "Verified with 0 custom axioms" in checked.stdout
+        assert json.loads(checked.stdout)["assumptions"] == []
 
     mutant = run("--mutate")
     assert "island: start -> island" in mutant.stdout
+
+
+@needs_checker
+def test_graph_replay_binds_the_v2_definition_environment(tmp_path):
+    graph = example_graph()
+    answer = graph.explain("start", "island")
+    path = tmp_path / "unreachable.logos"
+    expected = graph.export(answer, path)
+    legacy_statement, legacy_proof = graph._certificate(answer)
+    path.write_bytes(logos.portable.artifact_bytes("finite_graph", legacy_statement, (), legacy_proof))
+    assert graph.verify(answer, path) == expected
+
+    bundle = json.loads(expected.artifact)
+    implication = next(item for item in bundle["declarations"] if item["id"] == "logic.Implies.0.0")
+    implication["body"] = wire.app(wire.lam(implication["type"], wire.var(0)), implication["body"])
+    native = json.dumps(bundle).encode()
+    assert logos.portable.verify_artifact(native, strict=True)
+    path.write_bytes(native)
+    with pytest.raises(LogosProofError, match="does not match"):
+        graph.verify(answer, path)
