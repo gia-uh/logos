@@ -25,6 +25,7 @@ files:
   - chapters/12-binary-search.md
   - chapters/13-production-contract.md
   - chapters/13a-two-client-lock.md
+  - chapters/13b-bounded-response.md
   - chapters/14-developer-guide.md
   - chapters/15-api-reference.md
 
