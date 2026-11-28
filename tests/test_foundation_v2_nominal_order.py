@@ -440,7 +440,7 @@ def test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direct
     from logos.foundation_v2.arithmetic_order_nominal_laws import _nominal_linear_declarations
     from logos.foundation_v2.arithmetic_order_nominal_naturals import (
         _nominal_natural_order_declarations, _nominal_negative_natural_order_declarations,
-        _nominal_signed_numeral_order_declarations, _nominal_weak_from_signed,
+        _nominal_signed_numeral_order_declarations, _nominal_signed_numeral_weak_order_declarations,
     )
     from logos.foundation_v2.arithmetic_order_nominal_step import _nominal_step_declarations
     from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
@@ -454,14 +454,22 @@ def test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direct
         + _nominal_step_declarations() + _nominal_natural_order_declarations()
         + _nominal_negative_natural_order_declarations()
         + _signed_numeral_declarations() + _signed_numeral_order_declarations()
-        + _nominal_signed_numeral_order_declarations() + [_nominal_weak_from_signed()],
+        + _nominal_signed_numeral_order_declarations() + _nominal_signed_numeral_weak_order_declarations(),
         [f"Int.le.{direction}SignedNumeral" if sign == "Weak" else f"Int.lt.{direction}{sign}"],
     )
     _replay(tmp_path, declarations[:-1], declarations[-1])
 
 
-def test_structural_weak_order_implies_nominal_weak_order(tmp_path):
-    test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, "from", "Weak")
+@pytest.mark.parametrize("direction", ["from", "reflect"])
+def test_nominal_weak_order_adapters(tmp_path, direction):
+    from logos.foundation_v2.arithmetic_numeral import _signed_image_injective
+    from logos.foundation_v2.arithmetic_order_nominal_naturals import _nominal_weak_reflection, _signed_order_direction
+
+    if direction == "reflect":
+        reflection = _nominal_weak_reflection()["type"]
+        assert reflection["domain"] == _signed_image_injective()["type"]
+        assert reflection["body"]["domain"] == _signed_order_direction(to_structural=True)["type"]
+    test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direction, "Weak")
 
 
 @pytest.mark.parametrize("law", ["Int.inductFrom", "Int.inductFrom.1", "le_not_lt"])

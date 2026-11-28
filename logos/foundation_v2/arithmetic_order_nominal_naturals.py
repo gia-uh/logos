@@ -433,3 +433,52 @@ def _nominal_weak_from_signed():
         _pi(_SIGNED, lambda a: _pi(_SIGNED, lambda b: _arrow(_signed_le(a, b), nominal(a, b)))),
         _lambda(_SIGNED, lambda a: _lambda(_SIGNED, lambda b: proof(a, b))),
     )
+
+
+def _nominal_weak_reflection():
+    from .arithmetic import _INT
+    from .arithmetic_induction import _eq
+    from .arithmetic_numeral import _SIGNED, _image, _signed_le, _signed_lt
+    from .arithmetic_order_nominal import _le
+    from .arithmetic_order_nominal_trichotomy import _cases, _left, _right
+
+    def compact_eq(a, b):
+        return _eq(_INT, _image(a), _image(b))
+
+    def strict(a, b):
+        return _lt(_image(a), _image(b))
+
+    def weak(a, b):
+        return _le(_image(a), _image(b))
+
+    def universal(claim):
+        return _pi(_SIGNED, lambda a: _pi(_SIGNED, lambda b: claim(a, b)))
+
+    equality_reflection = universal(lambda a, b: _arrow(compact_eq(a, b), _eq(_SIGNED, a, b)))
+    strict_reflection = universal(lambda a, b: _arrow(strict(a, b), _signed_lt(a, b)))
+
+    def proof(equality, order, a, b, evidence):
+        same = _eq(_SIGNED, a, b)
+        lower = _signed_lt(a, b)
+        return _cases(
+            compact_eq(a, b), strict(a, b), _signed_le(a, b),
+            lambda eq: _left(same, lower, _app(equality, a, b, eq)),
+            lambda before: _right(same, lower, _app(order, a, b, before)),
+            _app("Int.le.toCases", _image(a), _image(b), evidence),
+        )
+
+    return _theorem(
+        "Int.le.reflectSignedNumeral",
+        _arrow(equality_reflection, _arrow(strict_reflection, universal(lambda a, b: _arrow(
+            weak(a, b), _signed_le(a, b),
+        )))),
+        _lambda(equality_reflection, lambda equality: _lambda(strict_reflection, lambda order: _lambda(
+            _SIGNED, lambda a: _lambda(_SIGNED, lambda b: _lambda(
+                weak(a, b), lambda evidence: proof(equality, order, a, b, evidence),
+            )),
+        ))),
+    )
+
+
+def _nominal_signed_numeral_weak_order_declarations():
+    return [_nominal_weak_from_signed(), _nominal_weak_reflection()]
