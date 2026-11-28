@@ -472,12 +472,14 @@ to `d`; the ranks only show that this acyclic version has no cycle.
 The companion `general_graph_proofs.py` applies the transport theorem to the
 whole fixture graph. It uses the separator supplied by the fixture as the
 closed set, including the obligation for edges to vertices outside that set.
-It also applies
+A second application uses the same theorem and graph for the one-vertex path
+at the start. It also applies
 the parent-tree theorem to a four-vertex tree and checks the returned colors
 `(0, 1, 1, 0)` against each actual parent edge.
 
 ```bash
 python book/examples/general_graph_proofs.py .
 logos check --strict path-fixture.logos
+logos check --strict path-singleton.logos
 logos check --strict tree-fixture.logos
 ```

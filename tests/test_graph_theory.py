@@ -53,6 +53,7 @@ def test_actual_graph_and_tree_instances(monkeypatch, tmp_path):
     main(tmp_path)
     for filename, dependency in [
         ("path-fixture.logos", "path_membership_transport"),
+        ("path-singleton.logos", "path_membership_transport"),
         ("tree-fixture.logos", "color_parent_tree_prefix"),
     ]:
         artifact = (tmp_path / filename).read_bytes()

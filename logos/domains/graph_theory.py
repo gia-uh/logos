@@ -571,9 +571,10 @@ def _prove_package_original_coloring(p, order, adjacency, parents, numbering, si
 
 @logos.theorem
 def color_graph_with_parent_numbering(order: Int, adjacency: Seq, parents: Seq, numbering: Seq):
-    """Construct a coloring for any graph whose edges are preserved by the given numbering."""
+    """Construct parent-indexed colors. The color of u is colors[numbering[u]]."""
     size = length(parents)
-    return chain(_parents_before_children(parents), ~(size < 1),
+    return chain(length(adjacency) == order * order, length(numbering) == order,
+                 _parents_before_children(parents), ~(size < 1),
                  _numbered_vertices(order, numbering, size),
                  _numbered_edges(order, adjacency, parents, numbering),
                  _coloring_with_numbering(order, adjacency, numbering, size))
@@ -581,6 +582,8 @@ def color_graph_with_parent_numbering(order: Int, adjacency: Seq, parents: Seq, 
 
 @color_graph_with_parent_numbering.proof
 def prove_color_graph_with_parent_numbering(p, order, adjacency, parents, numbering):
+    p.assume(length(adjacency) == order * order)
+    p.assume(length(numbering) == order)
     size = length(parents)
     parent_order = p.assume(_parents_before_children(parents))
     nonempty = p.assume(~(size < 1))

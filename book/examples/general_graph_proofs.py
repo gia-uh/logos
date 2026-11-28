@@ -11,6 +11,7 @@ from logos.domains.graph_theory import (
     _proper_coloring, _rewrite, _sized_coloring, _vertex,
     color_parent_tree_prefix, path_membership_transport,
 )
+from logos.domains.graphs import GraphPath
 from logos.sequence import _concat, _singleton
 
 from graph_reachability import example_graph, goal_answer, island_answer
@@ -323,9 +324,10 @@ def main(output):
     path = goal_answer(graph).path
     members = island_answer(graph).separator
     theorem = path_application(graph, path, members)
+    singleton = path_application(graph, GraphPath((path.vertices[0],)), members)
     witness, tree = tree_application((0, 0, 0, 1))
     print("Parent tree colors:", witness)
-    for proof, name in ((theorem, "path-fixture"), (tree, "tree-fixture")):
+    for proof, name in ((theorem, "path-fixture"), (singleton, "path-singleton"), (tree, "tree-fixture")):
         logos.check(proof)
         logos.export_proof(proof, output / f"{name}.logos")
 
