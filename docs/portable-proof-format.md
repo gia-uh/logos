@@ -140,7 +140,8 @@ conclusion is a proposition rather than an equality.
 
 `exists_elim` is the usual natural-deduction rule. Once a proof of
 `∃x.P(x)` has been checked, the body may use a fresh variable `c` and the
-assumption `P(c)`. The checker lowers the body’s conclusion only when it
+assumption `P(c)`. The witness can be an integer or a sequence. Older
+checkers may reject sequence elimination artifacts. The checker lowers the body’s conclusion only when it
 contains no occurrence of the innermost bound variable, so the conclusion
 cannot depend on the chosen witness. The assumption is discharged at the
 rule, and the eigenvariable is removed from the returned scope.
