@@ -387,3 +387,84 @@ def test_division_definedness_respects_short_circuiting():
     plan, = _source_obligations(short_circuit_division)
     assert short_circuit_division(0) == 1
     assert prove_condition(plan.conditions["division0.nonzero"]) is not None
+
+
+def test_public_program_receipt_workflow_and_live_source_mutation(tmp_path, monkeypatch):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    pytest.importorskip("logos.foundation_v2.translate")
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+    monkeypatch.setenv("PATH", str(Path(checker).parent) + os.pathsep + os.environ["PATH"])
+
+    import logos
+    from book.examples.declarative_calls import first
+    from logos.contracts import LogosContractError
+    from logos.portable import LogosProofError
+    from logos.foundation_v2.receipts_program import _inspect_program_receipt, _verify_program_receipt
+
+    assert first.check() is first
+    assert first.certified
+    assert first.statement is first.__logos_function__.statement
+    assert tuple(first.program.obligations) == ("read0", "main")
+
+    path = tmp_path / "checked-first.logos"
+    receipt = logos.export_proof(first, path)
+    bundle = json.loads(receipt.artifact)
+    assert path.read_bytes() == receipt.artifact
+    assert bundle["format"] == "logos-program-receipt-v2"
+    assert receipt == first.verify(path)
+    assert "source and its callees were revalidated" in first.inspect()
+    assert "does not revalidate live source" in _inspect_program_receipt(receipt.artifact)
+
+    altered = json.loads(receipt.artifact)
+    altered["programs"][0]["obligations"].pop(0)
+    mutant = tmp_path / "missing-read.logos"
+    mutant.write_text(json.dumps(altered))
+    with pytest.raises(LogosContractError, match="does not cover exactly"):
+        first.verify(mutant)
+    assert not first.certified
+    assert receipt == first.verify(path)
+
+    altered = json.loads(receipt.artifact)
+    altered["programs"][0]["obligations"][0]["judgment"]["assumptions"] = [{"id": "forged"}]
+    with pytest.raises(LogosProofError, match="archived judgment differs"):
+        _verify_program_receipt(json.dumps(altered).encode())
+
+    monkeypatch.setattr(first, "__code__", (lambda xs: 0).__code__)
+    assert _verify_program_receipt(receipt.artifact) == receipt
+    with pytest.raises(LogosContractError, match="different live code object|is not bound to"):
+        first.verify(path)
+    assert not first.certified
+    with pytest.raises(LogosProofError, match="no current Rust verification"):
+        first.export(mutant)
+
+
+def test_public_program_receipt_rejects_source_file_edit(tmp_path, monkeypatch):
+    import importlib.util
+    import sys
+
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    pytest.importorskip("logos.foundation_v2.translate")
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+    monkeypatch.setenv("PATH", str(Path(checker).parent) + os.pathsep + os.environ["PATH"])
+
+    from logos.contracts import LogosContractError
+
+    source = tmp_path / "receipt_example.py"
+    text = "import logos\n\n@logos.function\ndef echo(x: int) -> int:\n    return x\n"
+    source.write_text(text)
+    spec = importlib.util.spec_from_file_location("receipt_example", source)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    assert module.echo.check() is module.echo
+    path = tmp_path / "checked-echo.logos"
+    module.echo.export(path)
+
+    source.write_text(text.replace("return x", "return x + 1"))
+    with pytest.raises(LogosContractError, match="no longer matches"):
+        module.echo.verify(path)
+    assert not module.echo.certified

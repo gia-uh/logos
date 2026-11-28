@@ -15,8 +15,8 @@ from types import MappingProxyType
 from typing import Callable, Mapping
 
 from logos.contracts import LogosContractError, ProgramTheorem, _same_code
-from logos.declarative import _is_trivial
-from logos.expr import App, Eq, Expr, ForallNode, Implies
+from logos.declarative import program_statement
+from logos.expr import Expr
 from logos.programs import Program
 from logos.proofs import verification_conditions
 
@@ -38,19 +38,6 @@ class _ProgramReceipt:
 
     source_ref: str
     obligations: tuple[_CheckedObligation, ...]
-
-
-def _contract(program: Program) -> Expr:
-    """Keep the result equality as an antecedent, including for True (#106)."""
-    params = [parameter.var for parameter in program.params]
-    result = program.result.var
-    call = App(program.function.name, params, program.function)
-    statement = Implies(Eq(result, call), program.ensures)
-    if not _is_trivial(program.requires):
-        statement = Implies(program.requires, statement)
-    for var in reversed([*params, result]):
-        statement = ForallNode(var, statement)
-    return statement
 
 
 def _conditions(program: Program) -> Mapping[str, Expr]:
@@ -75,14 +62,22 @@ def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramOb
             function.name, source_ref, function.statement, _conditions(function.program),
         ),)
 
+    return tuple(
+        _ProgramObligations(program.name, source_ref, program_statement(program), _conditions(program))
+        for declaration, source_ref in _source_declarations(function)
+        for program in (declaration.rebuild(),)
+    )
+
+
+def _source_declarations(function: Callable):
     root = getattr(function, "__logos_function__", None)
     if root is None or root.fn is not function:
-        raise TypeError("expected a source-bound program declaration or loop theorem")
+        raise TypeError("expected a source-bound @logos.function")
     root.revalidate()
-    plans = {}
+    ordered = {}
 
     def visit(declaration):
-        if id(declaration) in plans:
+        if id(declaration) in ordered:
             return
         bindings = [(declaration.fn, declaration.translation.code)]
         bindings.extend((clause.function, clause.code) for clause in declaration.clauses())
@@ -91,15 +86,12 @@ def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramOb
                 raise LogosContractError(f"{bound.__name__!r} has a different live code object")
         for call in declaration.translation.calls:
             visit(call.callee)
-        program = declaration.rebuild()
-        source_ref = _source_reference(declaration.fn, program.name, declaration.fingerprint())
-        plans[id(declaration)] = _ProgramObligations(
-            program.name, source_ref, _contract(program),
-            _conditions(program),
-        )
+        digest = declaration.fingerprint()
+        source_ref = _source_reference(declaration.fn, declaration.name, digest)
+        ordered[id(declaration)] = (declaration, source_ref)
 
     visit(root)
-    return tuple(plans.values())
+    return tuple(ordered.values())
 
 
 def _check_program(

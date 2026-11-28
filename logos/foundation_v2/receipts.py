@@ -27,6 +27,7 @@ class _CheckedObligation:
     name: str
     artifact_sha256: str
     judgment_json: bytes
+    artifact: bytes
 
 
 class _ObligationReplayError(ValueError):
@@ -72,7 +73,9 @@ def _check_obligation(
             raise _ObligationReplayError(f"{name}: malformed checker judgment") from error
         if actual_json != expected_json:
             raise _ObligationReplayError(f"{name}: checker judgment differs from expected")
-    return _CheckedObligation(name, sha256(evidence.artifact).hexdigest(), expected_json)
+    return _CheckedObligation(
+        name, sha256(evidence.artifact).hexdigest(), expected_json, evidence.artifact,
+    )
 
 
 def _check_regenerated_claim(
