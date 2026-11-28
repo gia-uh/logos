@@ -33,8 +33,18 @@ from types import MappingProxyType
 
 import logos
 from logos import Int
-from logos.expr import Eq, Expr, Implies, Lit
-from logos.kernel import ImpliesIntro, ProofTerm, Refl
+from logos.expr import And, Eq, Expr, Implies, Lit, Or
+from logos.kernel import (
+    AndIntro,
+    ExFalso,
+    HypRef,
+    ImpliesIntro,
+    NotElim,
+    OrIntroL,
+    OrIntroR,
+    ProofTerm,
+    Refl,
+)
 from logos.portable import LogosProofError, ProofReceipt, artifact_bytes, verify_artifact
 
 from .transition_systems import FiniteTransitionSystem, State, _conjunction, _ground
@@ -240,7 +250,7 @@ class DirectedGraph:
         """Rebuild the exact target from this graph and answer, then strict-replay."""
         try:
             statement, _ = self._statement(answer)
-        except ValueError as error:
+        except (ValueError, LogosProofError) as error:
             raise LogosProofError(
                 "certificate statement does not match the graph, query, direction or witness"
             ) from error
@@ -271,36 +281,45 @@ class DirectedGraph:
         self._vertex(answer.source, "source")
         self._vertex(answer.target, "target")
 
+        edge_indices = sorted(
+            (self._index[before], self._index[after]) for before, after in self.edges
+        )
+
         if answer.path is not None:
             direction = "reachable"
             self.replay(answer.path, source=answer.source, target=answer.target)
             witness = [self._index[vertex] for vertex in answer.path.vertices]
+            start, end = witness[0], witness[-1]
+            query_start, query_end = self._index[answer.source], self._index[answer.target]
             rows: list[tuple[Expr, ProofTerm]] = [
                 (Eq(Lit(1), Lit(1)), Refl(Lit(1))),
-                _membership(self._index[answer.source]),
+                _endpoint(start, query_start, "start"),
+                _endpoint(end, query_end, "target"),
             ]
-            for before, after in zip(answer.path.vertices, answer.path.vertices[1:]):
-                rows.append(_step(self._index[before], self._index[after]))
-            rows.append(_membership(self._index[answer.target]))
+            if len(witness) == 1:
+                rows.append(_same_endpoints(query_start, query_end))
+            for before, after in zip(witness, witness[1:]):
+                rows.append(_edge_membership(before, after, edge_indices))
         else:
             direction = "unreachable"
             states = self.separates(answer.separator, source=answer.source, target=answer.target)
-            witness = sorted(self._index[state] for state in states)
-            rows = [(Eq(Lit(2), Lit(2)), Refl(Lit(2)))]
+            inside = {self._index[state] for state in states}
+            witness = sorted(inside)
+            source_index = self._index[answer.source]
+            target_index = self._index[answer.target]
+            rows = [
+                (Eq(Lit(2), Lit(2)), Refl(Lit(2))),
+                _membership(source_index),
+                _target_excluded(target_index, target_index in inside),
+            ]
             for state in self.vertices:
-                if state in states:
-                    rows.append(_membership(self._index[state]))
-            for state in self.vertices:
-                if state not in states:
-                    continue
-                for successor in self._outgoing[state]:
-                    rows.append(
-                        _closure(
-                            self._index[state],
-                            self._index[successor],
-                            successor in states,
-                        )
-                    )
+                index = self._index[state]
+                if state in states and index != source_index:
+                    rows.append(_membership(index))
+            for before, after in edge_indices:
+                rows.append(
+                    _closure(before, after, before in inside, after in inside)
+                )
 
         manifest = [
             FORMAT,
@@ -332,25 +351,79 @@ def _membership(index: int) -> tuple[Expr, ProofTerm]:
     return _ground(index, True), Refl(Lit(index))
 
 
-def _step(before: int, after: int) -> tuple[Expr, ProofTerm]:
-    left = _ground(before, True)
-    right = _ground(after, True)
-    return Implies(left, right), ImpliesIntro(left, "step", Refl(Lit(after)))
+def _endpoint(index: int, query: int, role: str) -> tuple[Expr, ProofTerm]:
+    if index != query:
+        raise LogosProofError(f"path {role} does not match the query")
+    return Eq(Lit(index), Lit(query)), Refl(Lit(query))
 
 
-def _closure(before: int, after: int, inside: bool) -> tuple[Expr, ProofTerm]:
-    left = _ground(before, True)
-    right = _ground(after, inside)
-    if not inside:
+def _same_endpoints(source: int, target: int) -> tuple[Expr, ProofTerm]:
+    if source != target:
+        raise LogosProofError("a zero-edge path needs the same source and target")
+    return Eq(Lit(source), Lit(target)), Refl(Lit(source))
+
+
+def _target_excluded(index: int, inside: bool) -> tuple[Expr, ProofTerm]:
+    if inside:
+        raise LogosProofError("separator contains the target")
+    premise = _ground(index, False)
+    assumption = HypRef("target")
+    return Implies(premise, Lit(False)), ImpliesIntro(
+        premise, "target", NotElim(assumption, Refl(Lit(index)))
+    )
+
+
+def _closure(
+    before: int, after: int, source_inside: bool, target_inside: bool
+) -> tuple[Expr, ProofTerm]:
+    if source_inside and not target_inside:
         raise LogosProofError(
             f"separator is not closed: vertex {before} has successor {after} outside the subset"
         )
-    return Implies(left, right), ImpliesIntro(left, "closure", Refl(Lit(after)))
+    premise = _ground(before, source_inside)
+    conclusion = _ground(after, True) if target_inside else Lit(False)
+    if source_inside:
+        body = Refl(Lit(after))
+    else:
+        body = ExFalso(NotElim(HypRef("closure"), Refl(Lit(before))), conclusion)
+    return Implies(premise, conclusion), ImpliesIntro(premise, "closure", body)
+
+
+def _edge_membership(
+    before: int, after: int, edges: list[tuple[int, int]]
+) -> tuple[Expr, ProofTerm]:
+    matching = next(
+        (index for index, edge in enumerate(edges) if edge == (before, after)), None
+    )
+    if matching is None:
+        raise LogosProofError(
+            f"path step {before} -> {after} is not a declared edge"
+        )
+    statements = [
+        And(Eq(Lit(before), Lit(source)), Eq(Lit(after), Lit(target)))
+        for source, target in edges
+    ]
+
+    def tree(low: int, high: int) -> Expr:
+        if high - low == 1:
+            return statements[low]
+        middle = (low + high) // 2
+        return Or(tree(low, middle), tree(middle, high))
+
+    def proof(low: int, high: int) -> ProofTerm:
+        if high - low == 1:
+            return AndIntro(Refl(Lit(before)), Refl(Lit(after)))
+        middle = (low + high) // 2
+        if matching < middle:
+            return OrIntroL(proof(low, middle), tree(middle, high))
+        return OrIntroR(tree(low, middle), proof(middle, high))
+
+    return tree(0, len(edges)), proof(0, len(edges))
 
 
 @logos.theorem
 def path_order_lemma(start: Int, middle: Int, end: Int):
-    """Two edges that each raise the vertex order raise the start above the end."""
+    """Two edges that each raise the vertex order leave the start below the end."""
     return ((start < middle) & (middle < end)) >> (start < end)
 
 

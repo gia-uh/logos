@@ -105,7 +105,10 @@ a `separator` for an unreachable one.
 `explain` runs a breadth-first search in universe order. On the goal it returns
 the three-vertex path through `left`; on the island it returns the visited set.
 The isolated island is a declared vertex, so the separator can talk about it
-even though no edge touches it.
+even though no edge touches it. Breadth-first search happens to return a
+shortest path here, but shortestness is not what the certificate proves. It
+proves that the particular path it replayed exists. A longer legal path would
+be a different certificate for the same query.
 
 ```python {run}
 from examples.graph_reachability import (
@@ -201,10 +204,15 @@ Verified with 0 custom axioms
 
 The statement is a conjunction. The first row is the SHA-256 fingerprint of the
 ordered universe, edge table, order (when present), direction, source, target
-and witness. The second is a direction tag. The remaining rows are the checked
-membership, step and closure facts. A changed graph, a changed source or target,
-a path instead of a separator, or a different separator produces a different
-target, so `verify` rejects the old file before the Rust checker sees it.
+and witness. The second is a direction tag. The remaining rows are finite-table
+obligations computed in Python and checked by Rust: endpoint equalities, actual
+edge-membership disjunctions, source membership, target exclusion and a closure
+implication for every declared edge. Rust checks each ground proposition in
+turn. It does not rerun the search or compare shortest paths.
+
+A changed graph, a changed source or target, a path instead of a separator, or
+a different separator produces a different target, so `verify` rejects the old
+file before the Rust checker sees it.
 
 ## The order invariant, checked once
 

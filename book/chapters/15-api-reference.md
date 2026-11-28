@@ -1140,7 +1140,7 @@ Import with `from logos.domains.graphs import path_order_lemma`.
 
 `path_order_lemma(start: Int, middle: Int, end: Int)`
 
-Two edges that each raise the vertex order raise the start above the end.
+Two edges that each raise the vertex order leave the start below the end.
 
 ### logos.domains.graphs.check_all
 

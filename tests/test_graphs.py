@@ -59,6 +59,55 @@ def without_loop() -> DirectedGraph:
     )
 
 
+def target_rows(artifact: bytes | str) -> list[dict]:
+    """Flatten the portable target without asking the producer for its shape."""
+    bundle = json.loads(artifact)
+
+    def leaves(node):
+        if node.get("tag") == "and":
+            return leaves(node["left"]) + leaves(node["right"])
+        return [node]
+
+    return leaves(bundle["target"])
+
+
+def paired_rows(artifact: bytes | str) -> list[tuple[dict, dict]]:
+    bundle = json.loads(artifact)
+
+    def pairs(target, proof):
+        if target.get("tag") == "and":
+            return pairs(target["left"], proof["left"]) + pairs(
+                target["right"], proof["right"]
+            )
+        return [(target, proof)]
+
+    return pairs(bundle["target"], bundle["proof"])
+
+
+def rebuild_without(artifact: bytes | str, index: int) -> bytes:
+    """Keep the stamp and every other row, but drop one required target row."""
+    bundle = json.loads(artifact)
+    rows = paired_rows(artifact)[:index] + paired_rows(artifact)[index + 1 :]
+
+    def rebuild(pairs):
+        if len(pairs) == 1:
+            return pairs[0]
+        middle = len(pairs) // 2
+        left, right = rebuild(pairs[:middle]), rebuild(pairs[middle:])
+        return (
+            {"tag": "and", "left": left[0], "right": right[0]},
+            {"tag": "and_intro", "left": left[1], "right": right[1]},
+        )
+
+    target, proof = rebuild(rows)
+    bundle["target"], bundle["proof"] = target, proof
+    return json.dumps(bundle).encode()
+
+
+def int_equality(node: dict) -> tuple[int, int]:
+    return int(node["left"]["value"]), int(node["right"]["value"])
+
+
 def test_search_returns_shortest_paths_separators_and_zero_edge_self():
     graph = example_graph()
     assert graph.explain("start", "goal").path == GraphPath(("start", "left", "goal"))
@@ -154,6 +203,95 @@ def test_export_refuses_an_omitted_successor_and_writes_nothing(tmp_path):
 
 
 @needs_checker
+def test_target_names_query_endpoints_and_actual_edge_membership(tmp_path):
+    graph = DirectedGraph(("s", "m", "t"), (("s", "m"), ("m", "t")))
+    path = tmp_path / "reachable.logos"
+    graph.export(graph.explain("s", "t"), path)
+    rows = target_rows(path.read_bytes())
+    assert int_equality(rows[1]) == (1, 1)  # direction: reachable
+    assert int_equality(rows[2]) == (0, 0)  # path start equals query start
+    assert int_equality(rows[3]) == (2, 2)  # path end equals query target
+    for row, matching, other, pair, wrong in (
+        (rows[4], rows[4]["left"], rows[4]["right"], ((0, 0), (1, 1)), ((0, 1), (1, 2))),
+        (rows[5], rows[5]["right"], rows[5]["left"], ((1, 1), (2, 2)), ((1, 0), (2, 1))),
+    ):
+        assert row["tag"] == "or"
+        assert matching["tag"] == "and"
+        assert other["tag"] == "and"
+        assert int_equality(matching["left"]) == pair[0]
+        assert int_equality(matching["right"]) == pair[1]
+        assert int_equality(other["left"]) == wrong[0]
+        assert int_equality(other["right"]) == wrong[1]
+
+    zero = tmp_path / "zero.logos"
+    graph.export(graph.explain("s", "s"), zero)
+    zero_rows = target_rows(zero.read_bytes())
+    assert [int_equality(row) for row in zero_rows[1:]] == [
+        (1, 1), (0, 0), (0, 0), (0, 0)
+    ]
+
+
+@needs_checker
+def test_unreachable_target_names_source_target_and_every_declared_edge(tmp_path):
+    graph = DirectedGraph(
+        ("s", "m", "t", "x"), (("s", "m"), ("m", "t"))
+    )
+    path = tmp_path / "unreachable.logos"
+    graph.export(
+        Reachability("s", "x", separator=frozenset({"s", "m", "t"})), path
+    )
+    rows = target_rows(path.read_bytes())
+    assert int_equality(rows[1]) == (2, 2)  # direction: unreachable
+    assert int_equality(rows[2]) == (0, 0)  # queried source is in the separator
+    assert rows[3]["tag"] == "implies"  # queried target is outside the separator
+    assert rows[3]["left"]["tag"] == "not"
+    assert int_equality(rows[3]["left"]["operand"]) == (3, 3)
+    assert rows[3]["right"]["tag"] == "false"
+    assert int_equality(rows[4]) == (1, 1)
+    assert int_equality(rows[5]) == (2, 2)
+    for row, before, after in (
+        (rows[6], (0, 0), (1, 1)),
+        (rows[7], (1, 1), (2, 2)),
+    ):
+        assert row["tag"] == "implies"
+        assert int_equality(row["left"]) == before
+        assert int_equality(row["right"]) == after
+
+
+@needs_checker
+def test_a_removed_required_row_is_rejected_even_when_the_stamp_remains(tmp_path):
+    graph = DirectedGraph(("s", "m", "t", "x"), (("s", "m"), ("m", "t")))
+    answer = graph.explain("s", "x")
+    path = tmp_path / "unreachable.logos"
+    graph.export(answer, path)
+    original = path.read_bytes()
+    assert int_equality(target_rows(original)[3]["left"]["operand"]) == (3, 3)
+
+    reduced = rebuild_without(original, 3)  # drop the target-exclusion row
+    path.write_bytes(reduced)
+    with pytest.raises(LogosProofError, match="does not match"):
+        graph.verify(answer, path)
+    # The reduced conjunction is a different, weaker theorem. Rust still
+    # accepts it; only exact target reconstruction rejects the claim.
+    checked = subprocess.run(
+        [CHECKER, "check", "--strict", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Verified with 0 custom axioms" in checked.stdout
+
+    small = DirectedGraph(("s", "m", "t"), (("s", "m"), ("m", "t")))
+    reachable = small.explain("s", "t")
+    reachable_path = tmp_path / "reachable.logos"
+    small.export(reachable, reachable_path)
+    assert target_rows(reachable_path.read_bytes())[4]["tag"] == "or"
+    reachable_path.write_bytes(rebuild_without(reachable_path.read_bytes(), 4))
+    with pytest.raises(LogosProofError, match="does not match"):
+        small.verify(reachable, reachable_path)
+
+
+@needs_checker
 def test_exact_replay_rejects_changed_graph_query_direction_and_witness(tmp_path):
     graph = example_graph()
     answer = graph.explain("start", "goal")
@@ -181,6 +319,53 @@ def test_exact_replay_rejects_changed_graph_query_direction_and_witness(tmp_path
         opened.verify(unreachable, unreachable_path)
     with pytest.raises(LogosProofError, match="does not match"):
         graph.verify(graph.explain("start", "loop"), unreachable_path)
+
+
+@needs_checker
+def test_closure_rows_cover_edges_outside_the_separator_too(tmp_path):
+    graph = DirectedGraph(
+        ("s", "m", "t", "x", "y"),
+        (("s", "m"), ("x", "y"), ("x", "m")),
+    )
+    answer = Reachability("s", "t", separator=frozenset({"s", "m"}))
+    path = tmp_path / "outside.logos"
+    graph.export(answer, path)
+    assert graph.verify(answer, path)
+    rows = target_rows(path.read_bytes())
+    # The two edges leaving x have a false premise, so their closure goals are
+    # vacuous; Rust still checks the ground implication.
+    assert rows[-2]["tag"] == "implies"
+    assert rows[-2]["left"]["tag"] == "not"
+    assert rows[-1]["right"]["tag"] == "false"
+    checked = subprocess.run(
+        [CHECKER, "check", "--strict", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Verified with 0 custom axioms" in checked.stdout
+
+
+@needs_checker
+def test_honest_path_and_separator_reject_a_mutated_graph(tmp_path):
+    graph = example_graph()
+    path_answer = graph.explain("start", "goal")
+    separator_answer = graph.explain("start", "island")
+
+    opened = DirectedGraph(VERTICES, EDGES + (("goal", "island"),))
+    with pytest.raises((ValueError, LogosProofError)):
+        opened.export(separator_answer, tmp_path / "opened.logos")
+    assert not (tmp_path / "opened.logos").exists()
+
+    missing = DirectedGraph(
+        VERTICES, tuple(edge for edge in EDGES if edge != ("left", "goal"))
+    )
+    with pytest.raises((ValueError, LogosProofError)):
+        missing.export(path_answer, tmp_path / "missing.logos")
+    assert not (tmp_path / "missing.logos").exists()
+
+    graph.export(path_answer, tmp_path / "honest.logos")
+    assert (tmp_path / "honest.logos").exists()
 
 
 @needs_checker
