@@ -10,7 +10,9 @@ from logos.foundation_v2.arithmetic_compact import _INT, _int_literal, _magnitud
 from logos.foundation_v2.arithmetic_induction import _eq
 from logos.foundation_v2.arithmetic_order import _order_declarations
 from logos.foundation_v2.arithmetic_step import _step_declarations
-from logos.foundation_v2.sequence import _seq_literal, _sequence_declarations, _sequence_step_declarations
+from logos.foundation_v2.sequence import (
+    _seq_literal, _sequence_concat_boundary_declarations, _sequence_declarations, _sequence_step_declarations,
+)
 from logos.foundation_v2.sequence_structural_laws import _sequence_structural_law_declarations
 from tests.test_foundation_v2_math import _logic_fixture, _replay
 
@@ -27,13 +29,14 @@ def _declarations():
     ))
     return (
         logic + _arithmetic_declarations() + _addition_declarations() + _step_declarations()
-        + _order_declarations() + _sequence_declarations() + _sequence_step_declarations() + _sequence_structural_law_declarations()
+        + _order_declarations() + _sequence_declarations() + _sequence_step_declarations()
+        + _sequence_concat_boundary_declarations() + _sequence_structural_law_declarations()
     )
 
 
 @pytest.mark.parametrize("law", [
     "Seq.advanceFold", "Seq.concatMagnitudeLength", "Seq.concatNthAdvance", "Seq.takeDrop", "Seq.dropNthAdvance",
-    "Seq.concatLeftAtZero", "Seq.concatLengthLeftSingleton",
+    "Seq.concatLeftAtZero", "Seq.concatLengthLeftSingleton", "Seq.takeFullLength", "Seq.sliceLengthWhole",
 ])
 def test_structural_sequence_law(tmp_path, law):
     *dependencies, target = _required_declarations(_declarations(), (law,))

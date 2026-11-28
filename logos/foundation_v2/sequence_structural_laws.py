@@ -254,6 +254,75 @@ def _concat_length_left_singleton():
     )
 
 
+def _take_full_length():
+    nil = _global("Seq.nil")
+
+    def size(xs):
+        return _app("Seq.magnitudeLen", xs)
+
+    def take(xs):
+        return _app("Seq.take", xs, size(xs))
+
+    def claim(xs):
+        return _eq(_SEQ, take(xs), xs)
+
+    def proof(xs):
+        def step(head, tail, ih):
+            cons = _app("Seq.cons", head, tail)
+            return _transport(
+                _SEQ, take(tail), tail, ih,
+                lambda suffix: _eq(_SEQ, take(cons), _app("Seq.cons", head, suffix)),
+                _app("Seq.takeConsSucc", head, tail, size(tail)),
+            )
+
+        return _sequence_induction(xs, claim, _refl(_SEQ, nil), step)
+
+    return _theorem("Seq.takeFullLength", _pi(_SEQ, claim), _lambda(_SEQ, proof))
+
+
+def _slice_length_whole():
+    zero = _int_literal(0)
+    zero_magnitude = _magnitude_literal(0)
+
+    def length(xs):
+        return _app("Seq.len", xs)
+
+    def bounds(xs):
+        both = _app("logic.And.0.0", _int_le(zero, zero), _int_le(zero, length(xs)))
+        return _app("logic.And.0.0", both, _int_le(length(xs), length(xs)))
+
+    def equation(xs):
+        return _eq(
+            _INT, length(_app("Seq.slice", xs, zero, length(xs))),
+            _app("Int.sub", length(xs), zero),
+        )
+
+    def proof(xs):
+        count = _app("Seq.magnitudeLen", xs)
+        dropped = _app("Seq.drop", xs, zero_magnitude)
+        sliced = _app("Seq.slice", xs, zero, length(xs))
+        same = _transport(
+            _SEQ, dropped, xs, _app("Seq.dropZero", xs),
+            lambda input_: _eq(_SEQ, sliced, _app("Seq.take", input_, count)),
+            _refl(_SEQ, sliced),
+        )
+        taken = _app("Seq.take", xs, count)
+        complete = _transport(
+            _SEQ, taken, xs, _app("Seq.takeFullLength", xs), lambda rest: _eq(_SEQ, sliced, rest), same,
+        )
+        return _transport(
+            _SEQ, sliced, xs, complete,
+            lambda suffix: _eq(_INT, length(sliced), length(suffix)),
+            _refl(_INT, length(sliced)),
+        )
+
+    return _theorem(
+        "Seq.sliceLengthWhole",
+        _pi(_SEQ, lambda xs: _app("logic.Implies.0.0", bounds(xs), equation(xs))),
+        _lambda(_SEQ, lambda xs: _lambda(bounds(xs), lambda _: proof(xs))),
+    )
+
+
 def _sequence_structural_law_declarations():
     """Append after canonical compact addition and sequence step declarations."""
     return [
@@ -265,4 +334,6 @@ def _sequence_structural_law_declarations():
         _drop_nth_advance(),
         _concat_left_at_zero(),
         _concat_length_left_singleton(),
+        _take_full_length(),
+        _slice_length_whole(),
     ]
