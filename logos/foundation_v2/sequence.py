@@ -2,7 +2,7 @@
 
 from .arithmetic import _app, _arrow, _definition, _global, _inductive, _lambda, _pi, _theorem, _universe
 from .arithmetic_compact import (
-    _INT, _MAGNITUDE, _int_cases, _int_literal, _magnitude_cases, _magnitude_literal,
+    _INT, _MAGNITUDE, _curried_definition, _int_cases, _int_literal, _magnitude_cases, _magnitude_literal,
 )
 from .arithmetic_order import _int_le, _int_lt
 
@@ -43,6 +43,52 @@ def _seq_nth(xs, i):
     # The function has a zero default outside the source-level index bounds.
     return _int_cases(
         _INT, lambda n: _app("Seq.nthMagnitude", xs, n), lambda _: _int_literal(0), i,
+    )
+
+
+def _concat(xs, ys):
+    return _seq_rec(
+        _SEQ, ys,
+        _lambda(_INT, lambda head: _lambda(_SEQ, lambda _: _lambda(
+            _SEQ, lambda tail: _app("Seq.cons", head, tail),
+        ))), xs,
+    )
+
+
+def _seq_counted(xs, n, *, take):
+    transform = _arrow(_MAGNITUDE, _SEQ)
+
+    def cons(head):
+        def tail(rest):
+            def recur(previous):
+                return _lambda(_MAGNITUDE, lambda count: _magnitude_cases(
+                    _SEQ, _global("Seq.nil") if take else _app("Seq.cons", head, rest),
+                    lambda p: _app(
+                        "Seq.cons", head, _app(previous, _app("Positive.pred", p)),
+                    ) if take else _app(previous, _app("Positive.pred", p)),
+                    count,
+                ))
+
+            return _lambda(transform, recur)
+        return _lambda(_SEQ, tail)
+
+    return _app(_seq_rec(
+        transform, _lambda(_MAGNITUDE, lambda _: _global("Seq.nil")),
+        _lambda(_INT, cons), xs,
+    ), n)
+
+
+def _slice(xs, lo, hi):
+    # The checked v1 operations only use slices under 0 <= lo <= hi <= len(xs).
+    empty = _global("Seq.nil")
+    return _int_cases(
+        _SEQ,
+        lambda lower: _int_cases(
+            _SEQ,
+            lambda count: _app("Seq.take", _app("Seq.drop", xs, lower), count),
+            lambda _: empty, _app("Int.sub", hi, lo),
+        ),
+        lambda _: empty, lo,
     )
 
 
@@ -109,6 +155,18 @@ def _sequence_declarations():
             "Seq.nth", _arrow(_SEQ, _arrow(_INT, _INT)),
             _lambda(_SEQ, lambda xs: _lambda(_INT, lambda i: _seq_nth(xs, i))),
         ),
+        _definition(
+            "Seq.singleton", _arrow(_INT, _SEQ),
+            _lambda(_INT, lambda value: _app("Seq.cons", value, _global("Seq.nil"))),
+        ),
+        _curried_definition("Seq.concat", (_SEQ, _SEQ), _SEQ, _concat),
+        _curried_definition(
+            "Seq.take", (_SEQ, _MAGNITUDE), _SEQ, lambda xs, n: _seq_counted(xs, n, take=True),
+        ),
+        _curried_definition(
+            "Seq.drop", (_SEQ, _MAGNITUDE), _SEQ, lambda xs, n: _seq_counted(xs, n, take=False),
+        ),
+        _curried_definition("Seq.slice", (_SEQ, _INT, _INT), _SEQ, _slice),
         _definition("Seq.sorted", _arrow(_SEQ, _universe()), _lambda(_SEQ, _sorted)),
         _theorem(
             "length_nonneg",
@@ -116,4 +174,34 @@ def _sequence_declarations():
             _lambda(_SEQ, lambda xs: _app("Int.zeroLeNonnegative", _app("Seq.magnitudeLen", xs))),
         ),
         _sorted_elim(),
+    ]
+
+
+
+def _sequence_equality_declarations():
+    from .arithmetic_equality import _int_eq
+
+    def lemma(identifier, statement, equals):
+        return _theorem(
+            identifier, _pi(_INT, statement),
+            _lambda(_INT, lambda n: _app("logic.Eq.0.refl", _INT, equals(n))),
+        )
+
+    zero = _int_literal(0)
+    one = _int_literal(1)
+    return [
+        _theorem(
+            "seq_empty_len", _int_eq(_app("Seq.len", _global("Seq.nil")), zero),
+            _app("logic.Eq.0.refl", _INT, zero),
+        ),
+        lemma(
+            "seq_singleton_len",
+            lambda n: _int_eq(_app("Seq.len", _app("Seq.singleton", n)), one),
+            lambda _: one,
+        ),
+        lemma(
+            "seq_singleton_at",
+            lambda n: _int_eq(_app("Seq.nth", _app("Seq.singleton", n), zero), n),
+            lambda n: n,
+        ),
     ]

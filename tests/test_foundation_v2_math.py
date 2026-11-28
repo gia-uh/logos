@@ -313,3 +313,67 @@ def test_bounded_least_for_any_decidable_predicate_with_a_witness(tmp_path):
     assert target["id"] == "Nat.boundedLeast"
     assert target["type"] == _pi(_pi(_NAT, lambda _: _universe()), claim)
     _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("lo,hi,expected", [(0, 4, -7), (1, 3, 8), (2, 4, 12), (3, 3, 0)])
+def test_sequence_slice_first(tmp_path, lo, hi, expected):
+    xs = _seq_literal([-7, 8, 12, 3])
+    slice_ = _app("Seq.slice", xs, _compact_int(lo), _compact_int(hi))
+    _int_conversion(
+        tmp_path, _sequence_prelude("Seq.nth", "Seq.slice"),
+        _app("Seq.nth", slice_, _compact_int(0)), expected, literal=_compact_int,
+    )
+
+
+def test_exact_stamp_arithmetic_and_order_share_one_checked_environment(tmp_path):
+    from logos.foundation_v2.arithmetic import _global
+
+    stamp = _compact_int(_TRACE_STAMP)
+    quotient = _compact_int(-3)
+    division = _app("Int.div", _compact_int(-7), _compact_int(3))
+    equal = "logic.Eq.0"
+    and_ = "logic.And.0.0"
+    stamp_type = _app(equal, _INT, stamp, stamp)
+    division_type = _app(equal, _INT, division, quotient)
+    order_type = _app("Int.lt", quotient, _compact_int(2))
+    laws_type = _app(and_, division_type, order_type)
+    target_type = _app(and_, stamp_type, laws_type)
+    proof = _app(
+        f"{and_}.intro", stamp_type, laws_type, _app(f"{equal}.refl", _INT, stamp),
+        _app(f"{and_}.intro", division_type, order_type,
+             _app(f"{equal}.refl", _INT, quotient), _global("Order.tt")),
+    )
+    prelude = _required_declarations(
+        _logic_fixture() + _integer_declarations() + _order_declarations(),
+        ["logic.And.0.0.intro", "logic.Eq.0.refl", "Int.div", "Int.lt"],
+    )
+    assert [d["id"] for d in prelude].count("Int") == 1
+    _replay(tmp_path, prelude, _theorem("Test.mixed", target_type, proof))
+    changed_stamp = _app(equal, _INT, stamp, _compact_int(_TRACE_STAMP + 1))
+    _replay(
+        tmp_path, prelude, _theorem("Test.mixed", _app(and_, changed_stamp, laws_type), proof),
+        expected_exit=1,
+    )
+
+
+@pytest.mark.parametrize("law", ["seq_empty_len", "seq_singleton_len", "seq_singleton_at"])
+def test_sequence_constructor_laws(tmp_path, law):
+    from logos.foundation_v2.arithmetic import _global, _pi
+    from logos.foundation_v2.sequence import _sequence_equality_declarations
+
+    prelude = _logic_fixture() + _integer_declarations() + _sequence_declarations()
+    declarations = _required_declarations(prelude + _sequence_equality_declarations(), [law])
+    target = declarations[-1]
+
+    def eq(a, b):
+        return _app("logic.Eq.0", _INT, a, b)
+
+    if law == "seq_empty_len":
+        expected = eq(_app("Seq.len", _global("Seq.nil")), _compact_int(0))
+    elif law == "seq_singleton_len":
+        expected = _pi(_INT, lambda n: eq(_app("Seq.len", _app("Seq.singleton", n)), _compact_int(1)))
+    else:
+        expected = _pi(_INT, lambda n: eq(_app("Seq.nth", _app("Seq.singleton", n), _compact_int(0)), n))
+    assert target["id"] == law
+    assert target["type"] == expected
+    _replay(tmp_path, declarations[:-1], target)
