@@ -182,8 +182,35 @@ def _concat_left_at_zero():
     )
 
 
+def _concat_length_left_singleton():
+    from .arithmetic_addition import _add_one_nonnegative_declarations
+
+    # Reuse the dispatch proof term directly. Referring to the named theorem
+    # also checks its application against the sequence expansion, exceeding
+    # the cumulative work cap for this target.
+    addition = next(
+        declaration["body"] for declaration in _add_one_nonnegative_declarations()
+        if declaration["id"] == "Int.addOneNonnegative"
+    )
+
+    def bind(binder, body):
+        return binder(_INT, lambda head: binder(_SEQ, lambda ys: body(head, ys)))
+
+    def claim(head, ys):
+        xs = _app("Seq.singleton", head)
+        return _eq(
+            _INT, _app("Seq.len", _app("Seq.concat", xs, ys)),
+            _app("Int.add", _app("Seq.len", xs), _app("Seq.len", ys)),
+        )
+
+    return _theorem(
+        "Seq.concatLengthLeftSingleton", bind(_pi, claim),
+        bind(_lambda, lambda _, ys: _app(addition, _app("Seq.magnitudeLen", ys))),
+    )
+
+
 def _sequence_structural_law_declarations():
-    """Append after the canonical sequence declarations and their step equations."""
+    """Append after canonical compact addition and sequence step declarations."""
     return [
         _curried_definition("Seq.advance", (_SEQ, _MAGNITUDE), _MAGNITUDE, _advance),
         _concat_magnitude_length(),
@@ -191,4 +218,5 @@ def _sequence_structural_law_declarations():
         _take_drop(),
         _drop_nth_advance(),
         _concat_left_at_zero(),
+        _concat_length_left_singleton(),
     ]
