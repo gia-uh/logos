@@ -1,4 +1,5 @@
 from __future__ import annotations
+from hashlib import sha256
 import inspect
 from typing import get_type_hints
 from logos.expr import Expr, Var, ForallNode
@@ -7,7 +8,7 @@ from logos.goal import Goal
 from logos.runner import run, TacticFailed
 from logos.foundation_v2.wire import FORMAT as FOUNDATION_FORMAT
 from logos.portable import (
-    LogosProofError, ProofReceipt, artifact_bytes, inspect_artifact,
+    LogosProofError, ProofReceipt, artifact_bytes, import_artifact, inspect_artifact,
     statement_declarations, verify_artifact,
 )
 
@@ -51,7 +52,7 @@ class _Proof:
         self._evidence = None
         self._evidence_key = None
         self._checked_spec = None
-        self._checked_format = FOUNDATION_FORMAT
+        self._source_sha256 = None
         self._translator_factory = None
         self._claim = None
         self._strategy = None
@@ -152,12 +153,16 @@ class _Proof:
             return None
         try:
             self._revalidate()
-            current = artifact_bytes(
+            source = artifact_bytes(
                 self.name, self.statement, self.declarations, self._evidence,
-                annotations=self._annotations(), format=self._checked_format,
-                translator=self._translator_factory() if self._translator_factory else None,
+                annotations=self._annotations(),
             )
-            same_spec = _matches_spec(self._proof_spec, self._checked_spec)
+            same_spec = (_matches_spec(self._proof_spec, self._checked_spec)
+                         and sha256(source).digest() == self._source_sha256)
+            current = None
+            if same_spec:
+                translator = self._translator_factory() if self._translator_factory else None
+                current = import_artifact(source, translator=translator)
         except (LogosProofError, TypeError, RecursionError):
             current, same_spec = None, False
         if not same_spec or current != receipt.artifact:
@@ -323,13 +328,14 @@ def check(thm, *, format=FOUNDATION_FORMAT, strict=False, translator_factory=Non
     evidence_cache._begin()
     try:
         evidence = thm._compile_evidence(force_run=True)
-        artifact = artifact_bytes(
+        source = artifact_bytes(
             name, statement, declarations, evidence, refresh_lemmas=True,
-            annotations=thm._annotations(), format=format,
-            translator=translator_factory() if translator_factory else None,
+            annotations=thm._annotations(),
         )
+        translator = translator_factory() if translator_factory else None
+        artifact = import_artifact(source, translator=translator)
         receipt = verify_artifact(artifact, strict=True) if strict else verify_artifact(artifact)
-        thm._checked_format = format
+        thm._source_sha256 = sha256(source).digest()
         thm._translator_factory = translator_factory
         thm._checked_spec = saved_spec
         thm._evidence = evidence

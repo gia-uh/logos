@@ -443,3 +443,14 @@ def test_order_substitution_checks_valid_and_invalid_evidence_for_same_target():
     transport["proof"] = node("hyp_ref", binder="equal")
     with pytest.raises(LogosProofError, match="type mismatch"):
         verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_source_annotations_invalidate_python_receipt_even_when_native_bytes_match():
+    p = logos.var("P", bool)
+    proof = logos.prove(p >> p, [intro("p"), assumption()])
+    logos.check(proof, strict=True)
+    first = proof.receipt
+    proof._claim = "A changed author annotation"
+    assert proof.receipt is None
+    logos.check(proof, strict=True)
+    assert proof.receipt.artifact == first.artifact
