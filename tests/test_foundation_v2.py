@@ -325,3 +325,16 @@ def test_python_verification_submits_only_native_v2_bytes(monkeypatch):
     goal = node("eq", left=p, right=p)
     verify_artifact(bundle(goal, node("refl", term=p)), strict=True)
     assert submitted == [wire.FORMAT]
+
+
+def test_legacy_proposition_definition_can_be_used_by_a_logical_eliminator():
+    prop = node("symbol", id="P")
+    definition = {"id": "both", "name": "both", "params": ["prop"], "result": "prop",
+                  "body": node("and", left=prop, right=node("bound", index=0))}
+    application = node("app", id="both", args=[prop])
+    goal = node("implies", left=application, right=prop)
+    proof = node("implies_intro", binder="pair", premise=application, body=node(
+        "and_elim_l", proof=node("hyp_ref", binder="pair"),
+    ))
+    declarations = [{"id": "P", "name": "P", "sort": "prop"}]
+    verify_artifact(bundle(goal, proof, functions=[definition], declarations=declarations), strict=True)

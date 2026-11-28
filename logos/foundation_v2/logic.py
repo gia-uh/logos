@@ -84,7 +84,7 @@ class Logic:
         self._add(theorem(name, type_, body))
         return app(global_(name), left, right, result, left_method, right_method, scrutinee)
 
-    def congruence(self, domain, domain_level, range_, range_level, function,
+    def _congruence(self, domain, domain_level, range_, range_level, function,
                    left, right, equality):
         """Use one checked theorem for substitution through a unary function."""
         domain_eq = self.equality(domain_level)

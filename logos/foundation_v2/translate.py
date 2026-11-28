@@ -237,8 +237,23 @@ class LegacyTranslator:
         return w.app(self.logic.constructor(self.logic.equality(value.level), "refl"),
                      value.type, value.term)
 
+    def _unfold_function_type(self, term):
+        head, arguments = _spine(term)
+        while head["tag"] == "global" and head["id"].startswith("legacy.function."):
+            declaration = self.declarations[head["id"]]
+            if declaration["kind"] != "definition":
+                break
+            term = declaration["body"]
+            for argument in arguments:
+                term = w.instantiate(term["body"], argument) if term["tag"] == "lambda" else w.app(term, argument)
+            head, arguments = _spine(term)
+        return term
+
+    def _family(self, type_, name, arity):
+        return _family(self._unfold_function_type(type_), name, arity)
+
     def _eq_parts(self, proof):
-        family, (domain, left, right) = _family(proof.type, "Eq", 3)
+        family, (domain, left, right) = self._family(proof.type, "Eq", 3)
         level = int(family["id"].rsplit(".", 1)[-1])
         return TypedTerm(left, domain, level), right
 
@@ -270,19 +285,19 @@ class LegacyTranslator:
                              max(level, body.level))
             case "implies_elim":
                 implication, premise = child("implication"), child("premise")
-                head, (domain, conclusion) = _family(implication.type, "Implies", 2)
+                head, (domain, conclusion) = self._family(implication.type, "Implies", 2)
                 self._same(domain, premise.type)
                 output = int(head["id"].rsplit(".", 1)[-1])
                 return Proof(w.app(implication.term, premise.term), conclusion, output)
             case "not_intro":
                 implication = child("proof")
-                head, (premise, conclusion) = _family(implication.type, "Implies", 2)
+                head, (premise, conclusion) = self._family(implication.type, "Implies", 2)
                 self._same(conclusion, self.logic.false())
                 input_level = int(head["id"].split(".")[-2])
                 return Proof(implication.term, self._arrow(premise, input_level), input_level)
             case "not_elim":
                 negation, premise = child("negation"), child("premise")
-                _, (domain,) = _family(negation.type, "Not", 1)
+                _, (domain,) = self._family(negation.type, "Not", 1)
                 self._same(domain, premise.type)
                 return Proof(w.app(negation.term, premise.term), self.logic.false(), 0)
             case "ex_falso":
@@ -300,22 +315,23 @@ class LegacyTranslator:
                              max(dl, body.level))
             case "forall_elim":
                 proof = child("proof")
-                if proof.type["tag"] != "pi":
+                type_ = self._unfold_function_type(proof.type)
+                if type_["tag"] != "pi":
                     raise TranslationError("expected universal evidence")
                 value = self.term(node["term"], scope)
-                result = w.instantiate(proof.type["body"], value.term)
+                result = w.instantiate(type_["body"], value.term)
                 return Proof(w.app(proof.term, value.term), result,
                              self._level(result, scope, proof.level))
             case "exists_intro":
                 goal, level = formula("goal")
-                family, (domain, predicate) = _family(goal, "Exists", 2)
+                family, (domain, predicate) = self._family(goal, "Exists", 2)
                 witness = self.term(node["witness"], scope)
                 body = child("proof")
                 intro = self.logic.constructor(family, "intro")
                 return Proof(w.app(intro, domain, predicate, witness.term, body.term), goal, level)
             case "exists_elim":
                 proof = child("proof")
-                family, (domain, predicate) = _family(proof.type, "Exists", 2)
+                family, (domain, predicate) = self._family(proof.type, "Exists", 2)
                 dl, pl = map(int, family["id"].split(".")[-2:])
                 if domain == w.universe(0):
                     raise TranslationError("v1 existential elimination excludes proposition binders")
@@ -348,7 +364,7 @@ class LegacyTranslator:
                              w.app(family, a, b), max(al, bl))
             case "and_elim_l" | "and_elim_r":
                 proof = child("proof")
-                family, (a, b) = _family(proof.type, "And", 2)
+                family, (a, b) = self._family(proof.type, "And", 2)
                 levels = tuple(map(int, family["id"].split(".")[-2:]))
                 index = int(tag == "and_elim_r")
                 conclusion, level = (a, b)[index], levels[index]
@@ -358,7 +374,7 @@ class LegacyTranslator:
                 return Proof(result, conclusion, level)
             case "or_elim":
                 proof = child("proof")
-                family, (a, b) = _family(proof.type, "Or", 2)
+                family, (a, b) = self._family(proof.type, "Or", 2)
                 al, bl = map(int, family["id"].split(".")[-2:])
                 left = self._hypothesis(node["left"], node["binder"], a, al, scope)
                 right = self._hypothesis(node["right"], node["binder"], b, bl, scope)
@@ -454,7 +470,7 @@ class LegacyTranslator:
                     value = TypedTerm(w.instantiate(varying, left.term), w.lift(range_, -1), level)
                     if premise.term == self._refl(value):
                         function = w.lam(left.type, varying)
-                        result = self.logic.congruence(left.type, left.level, value.type, level,
+                        result = self.logic._congruence(left.type, left.level, value.type, level,
                                                        function, left.term, right, equality.term)
                         return Proof(result, w.instantiate(predicate, right), level)
             base = premise.term
