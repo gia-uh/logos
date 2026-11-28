@@ -4,7 +4,7 @@ Positive magnitudes have a nonzero most significant digit. Each extension
 adds one low digit, so a SHA-256 integer fits in 86 digit levels.
 """
 
-from .arithmetic import _app, _arrow, _definition, _global, _inductive, _lambda
+from .arithmetic import _NAT, _app, _arrow, _definition, _global, _inductive, _lambda, _nat_literal, _nat_rec, _pi, _universe
 
 _DIGIT = _global("Digit")
 _POSITIVE = _global("Positive")
@@ -215,15 +215,59 @@ def _digit_pair_table(result, left, right, build):
     ])
 
 
-def _add_low(left, right, high):
-    def join(a, b):
-        carry, low = divmod(a + b, 8)
-        return _app(
-            "Magnitude.joinDigit", _digit(low),
-            _app("Magnitude.succ", high) if carry else high,
-        )
+_DIGIT_RESULT = _global("Digit.result")
 
-    return _digit_pair_table(_MAGNITUDE, left, right, join)
+
+def _digit_operation(left, right, operation):
+    def result(a, b):
+        carry, low = divmod(operation(a, b), 8)
+        return _app("Digit.withCarry" if carry else "Digit.noCarry", _digit(low))
+
+    return _digit_pair_table(_DIGIT_RESULT, left, right, result)
+
+
+def _apply_digit_result(result, plain, carried, operation):
+    return _app(
+        "Digit.result.rec0", _lambda(_DIGIT_RESULT, lambda _: result),
+        _lambda(_DIGIT, plain), _lambda(_DIGIT, carried), operation,
+    )
+
+
+def _add_low(left, right, high):
+    return _apply_digit_result(
+        _MAGNITUDE,
+        lambda d: _app("Magnitude.joinDigit", d, high),
+        lambda d: _app("Magnitude.joinDigit", d, _app("Magnitude.succ", high)),
+        _app("Digit.add", left, right),
+    )
+
+
+def _positive_fold():
+    universe = _universe()
+
+    def method_types(result):
+        terminal = _arrow(_DIGIT, result)
+        more = _arrow(_DIGIT, _arrow(_POSITIVE, _arrow(result, result)))
+        return terminal, more, _arrow(terminal, _arrow(more, result))
+
+    def body(result):
+        terminal, more, folded = method_types(result)
+        return _lambda(_POSITIVE, lambda p: _positive_induct(
+            lambda _: folded,
+            [
+                _lambda(terminal, lambda base: _lambda(more, lambda _: _app(base, _digit(n))))
+                for n in range(1, 8)
+            ],
+            lambda low, high, previous: _lambda(terminal, lambda base: _lambda(
+                more, lambda step: _app(step, low, high, _app(previous, base, step)),
+            )),
+            p,
+        ))
+
+    return _definition(
+        "Positive.fold", _pi(universe, lambda result: _arrow(_POSITIVE, method_types(result)[2])),
+        _lambda(universe, body),
+    )
 
 
 def _add_positive(a, b):
@@ -239,14 +283,13 @@ def _add_positive(a, b):
             right,
         ))
 
-    return _app(_positive_induct(
-        lambda _: result,
-        [combine(_digit(n), _magnitude_literal(n), lambda x: x) for n in range(1, 8)],
-        lambda low, high, ih: combine(
-            low, _positive(_app("Positive.more", low, high)), lambda x: _app(ih, x),
-        ),
-        a,
-    ), b)
+    terminal = _lambda(_DIGIT, lambda low: combine(
+        low, _app("Magnitude.joinDigit", low, _magnitude_literal(0)), lambda x: x,
+    ))
+    step = _lambda(_DIGIT, lambda low: _lambda(_POSITIVE, lambda high: _lambda(
+        result, lambda ih: combine(low, _positive(_app("Positive.more", low, high)), lambda x: _app(ih, x)),
+    )))
+    return _app("Positive.fold", result, a, terminal, step, b)
 
 
 def _add_magnitude(a, b):
@@ -268,11 +311,12 @@ def _push_signed_low(low, high):
 
 
 def _subtract_low(left, right, high):
-    def join(a, b):
-        borrow, low = divmod(a - b, 8)
-        return _app("Int.pushLow", _digit(low), _app("Int.pred", high) if borrow else high)
-
-    return _digit_pair_table(_INT, left, right, join)
+    return _apply_digit_result(
+        _INT,
+        lambda d: _app("Int.pushLow", d, high),
+        lambda d: _app("Int.pushLow", d, _app("Int.pred", high)),
+        _app("Digit.sub", left, right),
+    )
 
 
 def _difference_positive(a, b):
@@ -288,17 +332,14 @@ def _difference_positive(a, b):
             right,
         ))
 
-    return _app(_positive_induct(
-        lambda _: result,
-        [
-            combine(_digit(n), _magnitude_literal(n), lambda x: _app("Int.neg", _app("Int.nonneg", x)))
-            for n in range(1, 8)
-        ],
-        lambda low, high, ih: combine(
-            low, _positive(_app("Positive.more", low, high)), lambda x: _app(ih, x),
-        ),
-        a,
-    ), b)
+    terminal = _lambda(_DIGIT, lambda low: combine(
+        low, _app("Magnitude.joinDigit", low, _magnitude_literal(0)),
+        lambda x: _app("Int.neg", _app("Int.nonneg", x)),
+    ))
+    step = _lambda(_DIGIT, lambda low: _lambda(_POSITIVE, lambda high: _lambda(
+        result, lambda ih: combine(low, _positive(_app("Positive.more", low, high)), lambda x: _app(ih, x)),
+    )))
+    return _app("Positive.fold", result, a, terminal, step, b)
 
 
 def _difference(a, b):
@@ -327,20 +368,44 @@ def _add_int_general(a, b):
     )
 
 
-def _add_int(a, b):
-    general = _app("Int.addGeneral", a, b)
+_ADD_KIND = _global("Int.addCase")
+_ADD_ZERO = _global("Int.addZero")
+_ADD_ONE = _global("Int.addOne")
+_ADD_GENERAL = _global("Int.addOther")
 
+
+def _add_case(value):
     return _int_cases(
-        _INT,
+        _ADD_KIND,
         lambda n: _magnitude_cases(
-            _INT, a,
+            _ADD_KIND, _ADD_ZERO,
             lambda p: _positive_induct(
-                lambda _: _INT, [_app("Int.succ", a), *([general] * 6)],
-                lambda low, high, ih: general, p,
+                lambda _: _ADD_KIND, [_ADD_ONE, *([_ADD_GENERAL] * 6)],
+                lambda low, high, ih: _ADD_GENERAL, p,
             ),
             n,
         ),
-        lambda _: general, b,
+        lambda _: _ADD_GENERAL, value,
+    )
+
+
+def _dispatch_binary(a, b, zero, one, general):
+    binary = _arrow(_INT, _arrow(_INT, _INT))
+    selected = _app(
+        "Int.addCase.rec0", _lambda(_ADD_KIND, lambda _: binary),
+        zero, one, _global(general), _app("Int.classifyAddend", b),
+    )
+    return _app(selected, a, b)
+
+
+def _keep_left():
+    return _lambda(_INT, lambda x: _lambda(_INT, lambda _: x))
+
+
+def _add_int(a, b):
+    return _dispatch_binary(
+        a, b, _keep_left(), _lambda(_INT, lambda x: _lambda(_INT, lambda _: _app("Int.succ", x))),
+        "Int.addGeneral",
     )
 
 
@@ -361,7 +426,19 @@ def _compact_add_declarations():
     return [
         _curried_definition("Positive.low", (_POSITIVE,), _DIGIT, _positive_low),
         _curried_definition("Positive.high", (_POSITIVE,), _MAGNITUDE, _positive_high),
+        _inductive("Digit.result", [
+            ("Digit.noCarry", (_DIGIT,), ()), ("Digit.withCarry", (_DIGIT,), ()),
+        ]),
+        _curried_definition(
+            "Digit.add", (_DIGIT, _DIGIT), _DIGIT_RESULT,
+            lambda a, b: _digit_operation(a, b, lambda x, y: x + y),
+        ),
+        _curried_definition(
+            "Digit.sub", (_DIGIT, _DIGIT), _DIGIT_RESULT,
+            lambda a, b: _digit_operation(a, b, lambda x, y: x - y),
+        ),
         _curried_definition("Magnitude.addLow", (_DIGIT, _DIGIT, _MAGNITUDE), _MAGNITUDE, _add_low),
+        _positive_fold(),
         _curried_definition("Positive.add", (_POSITIVE, _MAGNITUDE), _MAGNITUDE, _add_positive),
         _curried_definition("Magnitude.add", (_MAGNITUDE, _MAGNITUDE), _MAGNITUDE, _add_magnitude),
         _curried_definition("Int.pushLow", (_DIGIT, _INT), _INT, _push_signed_low),
@@ -369,16 +446,22 @@ def _compact_add_declarations():
         _curried_definition("Positive.difference", (_POSITIVE, _MAGNITUDE), _INT, _difference_positive),
         _curried_definition("Int.difference", (_MAGNITUDE, _MAGNITUDE), _INT, _difference),
         _curried_definition("Int.addGeneral", (_INT, _INT), _INT, _add_int_general),
+        _inductive("Int.addCase", [
+            ("Int.addZero", (), ()), ("Int.addOne", (), ()), ("Int.addOther", (), ()),
+        ]),
+        _curried_definition("Int.classifyAddend", (_INT,), _ADD_KIND, _add_case),
         _curried_definition("Int.add", (_INT, _INT), _INT, _add_int),
         _curried_definition("Int.sub", (_INT, _INT), _INT, lambda a, b: _app("Int.add", a, _app("Int.neg", b))),
     ]
 
 
 def _scale_digit(digit, m):
-    multiples = [_magnitude_literal(0), m]
-    for _ in range(2, 8):
-        multiples.append(_app("Magnitude.add", multiples[-1], m))
-    return _digit_cases(_MAGNITUDE, digit, multiples)
+    rank = _digit_cases(_NAT, digit, [_nat_literal(n) for n in range(8)])
+    return _nat_rec(
+        _MAGNITUDE, _magnitude_literal(0),
+        _lambda(_NAT, lambda _: _lambda(_MAGNITUDE, lambda previous: _app("Magnitude.add", m, previous))),
+        rank,
+    )
 
 
 def _mul_magnitude(a, b):
@@ -390,17 +473,46 @@ def _mul_magnitude(a, b):
 
     return _magnitude_cases(
         _MAGNITUDE, _magnitude_literal(0),
-        lambda p: _positive_induct(
-            lambda _: _MAGNITUDE,
-            [_app("Magnitude.scaleDigit", _digit(n), b) for n in range(1, 8)],
-            lambda low, high, ih: product(low, ih), p,
+        lambda p: _app(
+            "Positive.fold", _MAGNITUDE, p,
+            _lambda(_DIGIT, lambda d: _app("Magnitude.scaleDigit", d, b)),
+            _lambda(_DIGIT, lambda low: _lambda(_POSITIVE, lambda _: _lambda(
+                _MAGNITUDE, lambda ih: product(low, ih),
+            ))),
         ), a,
     )
 
 
-def _multiply_with_magnitudes(negative, x, y):
-    product = _app("Int.nonneg", _app("Magnitude.mul", x, y))
-    return _app("Int.neg", product) if negative else product
+_SIGN = _global("Int.sign")
+_POS = _global("Int.signPositive")
+_NEG = _global("Int.signNegative")
+
+
+def _sign(value):
+    return _int_cases(_SIGN, lambda _: _POS, lambda _: _NEG, value)
+
+
+def _absolute(value):
+    return _int_cases(_MAGNITUDE, lambda n: n, lambda n: _app("Magnitude.succ", n), value)
+
+
+def _product_sign(a, b):
+    second = _app("Int.signOf", b)
+    return _app(
+        "Int.sign.rec0", _lambda(_SIGN, lambda _: _SIGN),
+        second, _app("Int.sign.rec0", _lambda(_SIGN, lambda _: _SIGN), _NEG, _POS, second),
+        _app("Int.signOf", a),
+    )
+
+
+def _signed_product(a, b):
+    p = _app("Int.nonneg", _app("Magnitude.mul", _app("Int.absMagnitude", a), _app("Int.absMagnitude", b)))
+    select = _app(
+        "Int.sign.rec0", _lambda(_SIGN, lambda _: _arrow(_INT, _INT)),
+        _lambda(_INT, lambda x: x), _global("Int.neg"),
+        _app("Int.productSign", a, b),
+    )
+    return _app(select, p)
 
 
 def _signed_magnitudes(a, b, operation):
@@ -496,19 +608,9 @@ def _floor_with_magnitudes(negative, numerator, denominator):
 
 
 def _multiply_int(a, b):
-    default = _app("Int.mulGeneral", a, b)
-
-    return _int_cases(
-        _INT,
-        lambda n: _magnitude_cases(
-            _INT, _int_literal(0),
-            lambda p: _positive_induct(
-                lambda _: _INT, [a, *([default] * 6)],
-                lambda low, high, ih: default, p,
-            ),
-            n,
-        ),
-        lambda _: default, b,
+    return _dispatch_binary(
+        a, b, _lambda(_INT, lambda _: _lambda(_INT, lambda _: _int_literal(0))),
+        _keep_left(), "Int.mulGeneral",
     )
 
 
@@ -516,10 +618,13 @@ def _compact_product_declarations():
     return [
         _curried_definition("Magnitude.scaleDigit", (_DIGIT, _MAGNITUDE), _MAGNITUDE, _scale_digit),
         _curried_definition("Magnitude.mul", (_MAGNITUDE, _MAGNITUDE), _MAGNITUDE, _mul_magnitude),
-        _curried_definition(
-            "Int.mulGeneral", (_INT, _INT), _INT,
-            lambda a, b: _signed_magnitudes(a, b, _multiply_with_magnitudes),
-        ),
+        _inductive("Int.sign", [
+            ("Int.signPositive", (), ()), ("Int.signNegative", (), ()),
+        ]),
+        _curried_definition("Int.signOf", (_INT,), _SIGN, _sign),
+        _curried_definition("Int.absMagnitude", (_INT,), _MAGNITUDE, _absolute),
+        _curried_definition("Int.productSign", (_INT, _INT), _SIGN, _product_sign),
+        _curried_definition("Int.mulGeneral", (_INT, _INT), _INT, _signed_product),
         _curried_definition("Int.mul", (_INT, _INT), _INT, _multiply_int),
         _inductive("Magnitude.divResult", [
             ("Magnitude.divPair", (_MAGNITUDE, _MAGNITUDE), ()),

@@ -270,3 +270,37 @@ def test_nominal_computational_equivalence_at_zero(tmp_path, symbol, nominal, co
     assert declarations[-1]["id"] == symbol
     assert declarations[-1]["type"] == _pi(_INT, claim)
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_open_addition_congruence_from_frozen_row_30(tmp_path):
+    from logos.foundation_v2.arithmetic_order_nominal import _eq, _refl, _transport
+
+    def variables(make, continuation):
+        return make(_INT, lambda a: make(_INT, lambda b: make(_INT, lambda c: continuation(a, b, c))))
+
+    def claim(a, b, c):
+        return _arrow(_eq(_INT, a, b), _eq(_INT, _app("Int.add", a, c), _app("Int.add", b, c)))
+
+    fn = _arrow(_INT, _INT)
+
+    def generic_type(f):
+        return _pi(_INT, lambda a: _pi(_INT, lambda b: _arrow(
+            _eq(_INT, a, b), _eq(_INT, _app(f, a), _app(f, b)),
+        )))
+
+    def generic_proof(f):
+        return _lambda(_INT, lambda a: _lambda(_INT, lambda b: _lambda(
+            _eq(_INT, a, b), lambda equality: _transport(
+                _INT, a, b, equality,
+                lambda x: _eq(_INT, _app(f, a), _app(f, x)), _refl(_INT, _app(f, a)),
+            ),
+        )))
+
+    generic = _theorem("Test.genericCongruence", _pi(fn, generic_type), _lambda(fn, generic_proof))
+
+    def proof(a, b, c):
+        return _app("Test.genericCongruence", _lambda(_INT, lambda x: _app("Int.add", x, c)), a, b)
+
+    declarations = _required_declarations(_registry() + [generic], ["Test.genericCongruence", "Int.add"])
+    target = _theorem("Test.openAddCongruence", variables(_pi, claim), variables(_lambda, proof))
+    _replay(tmp_path, declarations, target)
