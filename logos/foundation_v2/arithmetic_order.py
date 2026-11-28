@@ -4,7 +4,7 @@ from .arithmetic import (
     _app, _global, _inductive, _lambda, _pi, _theorem, _universe,
 )
 from .arithmetic_compact import (
-    _DIGIT, _INT, _MAGNITUDE, _POSITIVE, _curried_definition, _digit,
+    _DIGIT, _INT, _MAGNITUDE, _POSITIVE, _curried_definition,
     _digit_pair_table, _int_cases, _int_literal, _magnitude_cases,
     _magnitude_literal, _positive, _positive_induct,
 )

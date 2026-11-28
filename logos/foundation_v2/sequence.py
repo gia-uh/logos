@@ -205,3 +205,164 @@ def _sequence_equality_declarations():
             lambda n: n,
         ),
     ]
+
+
+def _sequence_step_declarations():
+    from .arithmetic_compact import _positive
+    from .arithmetic_induction import _eq, _refl, _transport
+
+    def bind(make, body):
+        return make(_INT, lambda head: make(_SEQ, lambda tail: body(head, tail)))
+
+    def cons(head, tail):
+        return _app("Seq.cons", head, tail)
+
+    def length(tail):
+        return _app("Int.add", _app("Seq.len", tail), _int_literal(1))
+
+    def compare_for_magnitude(identifier, carrier, left, right):
+        def claim(head, tail, m):
+            return _eq(carrier, left(head, tail, m), right(head, tail, m))
+
+        def prove(head, tail, m):
+            def at(value):
+                return claim(head, tail, value)
+
+            def on_positive(p):
+                original = _positive(p)
+                preceding = _app("Positive.pred", _app("Positive.succ", p))
+                return _transport(
+                    _MAGNITUDE, preceding, original, _app("Positive.predSucc", p),
+                    lambda value: _eq(
+                        carrier, left(head, tail, original), right(head, tail, value),
+                    ),
+                    _refl(carrier, left(head, tail, original)),
+                )
+
+            return _app(
+                "Magnitude.rec0", _lambda(_MAGNITUDE, at),
+                _refl(carrier, right(head, tail, _magnitude_literal(0))),
+                _lambda(_global("Positive"), on_positive), m,
+            )
+
+        return _theorem(
+            identifier,
+            bind(_pi, lambda head, tail: _pi(_MAGNITUDE, lambda m: claim(head, tail, m))),
+            bind(_lambda, lambda head, tail: _lambda(_MAGNITUDE, lambda m: prove(head, tail, m))),
+        )
+
+    def next_magnitude(m):
+        return _app("Magnitude.succ", m)
+
+    return [
+        _theorem(
+            "Seq.lenCons",
+            bind(_pi, lambda head, tail: _eq(_INT, _app("Seq.len", cons(head, tail)), length(tail))),
+            bind(_lambda, lambda _, tail: _refl(_INT, length(tail))),
+        ),
+        compare_for_magnitude(
+            "Seq.nthConsSucc", _INT,
+            lambda head, tail, m: _app("Seq.nth", cons(head, tail), _app("Int.nonneg", next_magnitude(m))),
+            lambda _, tail, m: _app("Seq.nth", tail, _app("Int.nonneg", m)),
+        ),
+        compare_for_magnitude(
+            "Seq.takeConsSucc", _SEQ,
+            lambda head, tail, m: _app("Seq.take", cons(head, tail), next_magnitude(m)),
+            lambda head, tail, m: cons(head, _app("Seq.take", tail, m)),
+        ),
+        compare_for_magnitude(
+            "Seq.dropConsSucc", _SEQ,
+            lambda head, tail, m: _app("Seq.drop", cons(head, tail), next_magnitude(m)),
+            lambda _, tail, m: _app("Seq.drop", tail, m),
+        ),
+    ]
+
+
+def _sequence_concat_boundary_declarations():
+    from .arithmetic_induction import _eq, _refl, _transport
+
+    nil = _global("Seq.nil")
+    zero = _magnitude_literal(0)
+
+    def magnitude_length(xs):
+        return _app("Seq.magnitudeLen", xs)
+
+    def append(xs, ys):
+        return _app("Seq.concat", xs, ys)
+
+    def take(xs, n):
+        return _app("Seq.take", xs, n)
+
+    def drop(xs, n):
+        return _app("Seq.drop", xs, n)
+
+    def nth(xs, n):
+        return _app("Seq.nth", xs, _app("Int.nonneg", n))
+
+    def cons(head, xs):
+        return _app("Seq.cons", head, xs)
+
+    def zero_count(identifier, operation, result):
+        def claim(xs):
+            return _eq(_SEQ, operation(xs, zero), result(xs))
+
+        return _theorem(
+            identifier, _pi(_SEQ, claim),
+            _lambda(_SEQ, lambda xs: _app(
+                "Seq.rec0", _lambda(_SEQ, claim), _refl(_SEQ, nil),
+                _lambda(_INT, lambda head: _lambda(_SEQ, lambda tail: _lambda(
+                    claim(tail), lambda _: _refl(_SEQ, result(cons(head, tail))),
+                ))),
+                xs,
+            )),
+        )
+
+    def boundary(identifier, carrier, operation, expected, on_nil, cons_law, extend):
+        def claim(xs, ys):
+            return _eq(carrier, operation(append(xs, ys), magnitude_length(xs)), expected(xs, ys))
+
+        def proof(xs, ys):
+            def motive(prefix):
+                return claim(prefix, ys)
+
+            def step(head, tail, ih):
+                previous = operation(append(tail, ys), magnitude_length(tail))
+                return _transport(
+                    carrier, previous, expected(tail, ys), ih,
+                    lambda value: _eq(
+                        carrier,
+                        operation(append(cons(head, tail), ys), magnitude_length(cons(head, tail))),
+                        extend(head, value),
+                    ),
+                    _app(cons_law, head, append(tail, ys), magnitude_length(tail)),
+                )
+
+            return _app(
+                "Seq.rec0", _lambda(_SEQ, motive), on_nil(ys),
+                _lambda(_INT, lambda head: _lambda(_SEQ, lambda tail: _lambda(
+                    motive(tail), lambda ih: step(head, tail, ih),
+                ))),
+                xs,
+            )
+
+        return _theorem(
+            identifier, _pi(_SEQ, lambda xs: _pi(_SEQ, lambda ys: claim(xs, ys))),
+            _lambda(_SEQ, lambda xs: _lambda(_SEQ, lambda ys: proof(xs, ys))),
+        )
+
+    return [
+        zero_count("Seq.takeZero", take, lambda _: nil),
+        zero_count("Seq.dropZero", drop, lambda xs: xs),
+        boundary(
+            "Seq.concatNthBoundary", _INT, nth, lambda _, ys: nth(ys, zero),
+            lambda ys: _refl(_INT, nth(ys, zero)), "Seq.nthConsSucc", lambda _, value: value,
+        ),
+        boundary(
+            "Seq.concatTakePrefix", _SEQ, take, lambda xs, _: xs,
+            lambda ys: _app("Seq.takeZero", ys), "Seq.takeConsSucc", cons,
+        ),
+        boundary(
+            "Seq.concatDropPrefix", _SEQ, drop, lambda _, ys: ys,
+            lambda ys: _app("Seq.dropZero", ys), "Seq.dropConsSucc", lambda _, value: value,
+        ),
+    ]

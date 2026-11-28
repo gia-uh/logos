@@ -579,3 +579,29 @@ def test_positive_comparison_agrees_with_direct_digit_recursion(tmp_path):
         + _fold_equivalence_declarations() + [target], [target["id"]],
     )
     _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("identifier", ["Seq.lenCons", "Seq.nthConsSucc", "Seq.takeConsSucc", "Seq.dropConsSucc"])
+def test_sequence_cons_equations(tmp_path, identifier):
+    from logos.foundation_v2.arithmetic_step import _step_declarations
+    from logos.foundation_v2.sequence import _sequence_step_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _step_declarations()
+        + _order_declarations() + _sequence_declarations() + _sequence_step_declarations(),
+        [identifier],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("identifier", ["Seq.concatNthBoundary", "Seq.concatTakePrefix", "Seq.concatDropPrefix"])
+def test_sequence_concat_boundary(tmp_path, identifier):
+    from logos.foundation_v2.arithmetic_step import _step_declarations
+    from logos.foundation_v2.sequence import _sequence_concat_boundary_declarations, _sequence_step_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _step_declarations()
+        + _order_declarations() + _sequence_declarations() + _sequence_step_declarations()
+        + _sequence_concat_boundary_declarations(), [identifier],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
