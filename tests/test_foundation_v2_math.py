@@ -787,3 +787,21 @@ def test_factored_signed_addition_agrees_with_original_sign_recursion(tmp_path):
         _logic_fixture() + _arithmetic_declarations() + [target], [target["id"]],
     )
     _replay(tmp_path, declarations[:-1], target)
+
+
+def test_compact_nonnegative_left_one_uses_the_exact_signed_operator(tmp_path):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), ["Int.addOneNonnegative"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_positive_addition_has_right_zero(tmp_path):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), ["Positive.addZeroRight"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
