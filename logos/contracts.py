@@ -289,7 +289,12 @@ class ProgramTheorem(Theorem):
         self._revalidate()
         try:
             receipt, programs = _verify_bound_program(self, artifact=artifact)
-        except (ProofSearchError, ValueError) as error:
+        except ProofSearchError:
+            # A failed proof search keeps its public diagnostic: the loop
+            # contract cannot be established, and the caller prints the
+            # counterexample and writes no receipt.
+            raise
+        except ValueError as error:
             raise LogosContractError(
                 f"contract of {self.name!r} does not hold: {error}"
             ) from error
