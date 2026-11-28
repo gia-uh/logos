@@ -402,3 +402,34 @@ def _signed_order_direction(*, to_structural):
 
 def _nominal_signed_numeral_order_declarations():
     return [*_signed_mixed_cases(), _signed_order_direction(to_structural=True), _signed_order_direction(to_structural=False)]
+
+
+def _nominal_weak_from_signed():
+    from .arithmetic_induction import _eq, _transport
+    from .arithmetic_numeral import _SIGNED, _image, _signed_le, _signed_lt
+    from .arithmetic_order_nominal import _le
+    from .arithmetic_order_nominal_trichotomy import _cases
+
+    def nominal(a, b):
+        return _le(_image(a), _image(b))
+
+    def proof(a, b):
+        x, y = _image(a), _image(b)
+        code_eq, code_lt = _eq(_SIGNED, a, b), _signed_lt(a, b)
+
+        def introduce_equal(eq):
+            return _transport(
+                _SIGNED, a, b, eq, lambda other: nominal(a, other), _app("Int.le.refl", x),
+            )
+
+        return _lambda(_signed_le(a, b), lambda evidence: _cases(
+            code_eq, code_lt, nominal(a, b), introduce_equal,
+            lambda before: _app("Int.le.strict", x, y, _app("Int.lt.fromSignedNumeral", a, b, before)),
+            evidence,
+        ))
+
+    return _theorem(
+        "Int.le.fromSignedNumeral",
+        _pi(_SIGNED, lambda a: _pi(_SIGNED, lambda b: _arrow(_signed_le(a, b), nominal(a, b)))),
+        _lambda(_SIGNED, lambda a: _lambda(_SIGNED, lambda b: proof(a, b))),
+    )
