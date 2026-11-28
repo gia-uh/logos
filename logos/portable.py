@@ -744,6 +744,46 @@ def inspect_artifact(artifact: bytes) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _verify_closed_claim(artifact, legacy_claim, *, invalid, mismatch, assumptions):
+    from logos.foundation_v2.legacy_math import _legacy_translator
+    from logos.foundation_v2.translate import Scope
+
+    try:
+        data = _decode_artifact(artifact)
+    except LogosProofError as error:
+        raise LogosProofError(invalid) from error
+    if data.get("format") == FORMAT:
+        if data.get("target") != legacy_claim:
+            raise LogosProofError(mismatch)
+        if data.get("custom_axioms") != []:
+            raise LogosProofError(assumptions)
+        artifact, data = _foundation_bytes(artifact, data)
+    if data.get("format") != foundation_wire.FORMAT:
+        raise LogosProofError(invalid)
+    if not isinstance(data.get("declarations"), list):
+        raise LogosProofError(invalid)
+    if not all(isinstance(entry, dict) and isinstance(entry.get("id"), str)
+               for entry in data["declarations"]):
+        raise LogosProofError(invalid)
+    declarations = {entry["id"]: entry for entry in data["declarations"]}
+    if any(entry.get("kind") == "postulate" for entry in data["declarations"]):
+        raise LogosProofError(assumptions)
+    translator = _legacy_translator()
+    claim, _ = translator.formula(legacy_claim, Scope())
+    target = data.get("target")
+    if (not isinstance(target, str) or declarations.get(target, {}).get("type") != claim
+            or data.get("program_ref") is not None):
+        raise LogosProofError(mismatch)
+    for name, expected in translator.declarations.items():
+        actual = declarations.get(name, {})
+        if "eliminators" in expected and isinstance(actual.get("eliminators"), list):
+            if all(item in actual["eliminators"] for item in expected["eliminators"]):
+                actual = {**actual, "eliminators": expected["eliminators"]}
+        if actual != expected:
+            raise LogosProofError(mismatch)
+    return verify_artifact(artifact, strict=True)
+
+
 def export_proof(theorem, path: str | Path) -> ProofReceipt:
     """Write the current checked artifact for a named or anonymous proof."""
     from logos.theorem import _Proof

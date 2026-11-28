@@ -8,7 +8,9 @@ from types import MappingProxyType
 
 from logos.expr import And, Eq, Expr, Implies, Lit, Not
 from logos.kernel import AndIntro, ExFalso, HypRef, ImpliesIntro, NotElim, ProofTerm, Refl
-from logos.portable import LogosProofError, ProofReceipt, artifact_bytes, verify_artifact
+from logos.portable import (
+    LogosProofError, ProofReceipt, _verify_closed_claim, artifact_bytes, verify_artifact,
+)
 
 type State = str | tuple[str, ...]
 type Edge = tuple[State, State]
@@ -78,7 +80,7 @@ class FiniteTransitionSystem:
     def export_safety(self, invariant: Iterable[State], path: str | Path) -> ProofReceipt:
         """Check initiation, closure and safety with Rust, then write the certificate."""
         statement, proof = self._certificate(invariant, prove=True)
-        receipt = verify_artifact(artifact_bytes("finite_safety", statement, (), proof))
+        receipt = verify_artifact(artifact_bytes("finite_safety", statement, (), proof), strict=True)
         Path(path).write_bytes(receipt.artifact)
         return receipt
 
@@ -86,16 +88,12 @@ class FiniteTransitionSystem:
         """Require strict evidence for this table and this proposed invariant."""
         statement, _ = self._certificate(invariant, prove=False)
         expected = json.loads(artifact_bytes("finite_safety", statement, (), Refl(Lit(0))))
-        artifact = Path(path).read_bytes()
-        try:
-            bundle = json.loads(artifact)
-        except (ValueError, UnicodeError) as error:
-            raise LogosProofError("invalid finite safety certificate") from error
-        if not isinstance(bundle, dict) or bundle.get("target") != expected["target"]:
-            raise LogosProofError("certificate statement does not match the model and invariant")
-        if bundle.get("custom_axioms") != []:
-            raise LogosProofError("finite safety certificates require zero custom axioms")
-        return verify_artifact(artifact)
+        return _verify_closed_claim(
+            Path(path).read_bytes(), expected["target"],
+            invalid="invalid finite safety certificate",
+            mismatch="certificate statement does not match the model and invariant",
+            assumptions="finite safety certificates require zero custom axioms",
+        )
 
     def _certificate(self, invariant: Iterable[State], *, prove: bool) -> tuple[Expr, ProofTerm]:
         states = self.universe
