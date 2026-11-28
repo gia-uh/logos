@@ -82,7 +82,7 @@ def _indicator_complement(weight):
     @logos.theorem
     def indicator_complement(x: Int, s: Int):
         return logos.chain(
-            1 <= x, x <= _LIMIT, 1 <= s, s <= _LIMIT,
+            1 <= x, x <= _LIMIT, 0 <= s, s <= 2 * _LIMIT,
             weight(x, s) + weight(s, x - Lit(1)) == Lit(1),
         )
 
@@ -90,8 +90,8 @@ def _indicator_complement(weight):
     def prove_indicator(p, x, s):
         x_low = p.assume(1 <= x)
         x_high = p.assume(x <= _LIMIT)
-        s_low = p.assume(1 <= s)
-        s_high = p.assume(s <= _LIMIT)
+        s_low = p.assume(0 <= s)
+        s_high = p.assume(s <= 2 * _LIMIT)
         width = Lit(_WIDTH)
         zero_width = p.linear(Lit(0) < width)
         one = Lit(1)
@@ -161,8 +161,11 @@ def _row_complement(rank, row, indicator):
                 at_least_zero = p.order("not_lt_le", k, 0, using=[step.nonnegative])
                 inside = p.and_intro(at_least_zero, p.linear(k < length(S), using=[successor]))
                 bounds = p.apply(domain, k, inside)
-                element = p.apply(indicator, x, nth(S, k), x_low, x_high,
-                                  bounds.left(), bounds.right())
+                element = p.apply(
+                    indicator, x, nth(S, k), x_low, x_high,
+                    p.linear(Lit(0) <= nth(S, k), using=[bounds.left()]),
+                    p.linear(nth(S, k) <= 2 * _LIMIT, using=[bounds.right()]),
+                )
                 row_step = p.recursor_step(row, k, step.nonnegative, S, x)
                 rank_step = p.recursor_step(rank, k, step.nonnegative, S, x - Lit(1))
                 step.finish(_linear_equality(
@@ -446,8 +449,3 @@ def _rectangle_laws():
         colmajor_zero, column_increment, rectangle_fubini, left_transport, right_transport,
         rectangle_transport,
     )
-
-
-def _rectangle_transport(*, factor=1):
-    """Return the checked rectangle laws for one named factor instance."""
-    return _rectangle_laws()
