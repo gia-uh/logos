@@ -396,7 +396,7 @@ def test_nominal_canonical_order_laws(tmp_path, law):
     _replay(tmp_path, declarations[:-1], declarations[-1])
 
 
-@pytest.mark.parametrize("law", ["lt_succ_le", "lt_succ_fwd", "lt_add_one_le", "Int.le.ltSuccessor"])
+@pytest.mark.parametrize("law", ["lt_succ_le", "lt_succ_fwd", "lt_add_one_le", "Int.le.ltSuccessor", "Int.lt.unshiftBoth"])
 def test_nominal_successor_laws(tmp_path, law):
     from logos.foundation_v2.arithmetic_equality import _equality_declarations
     from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
@@ -418,10 +418,39 @@ def test_nominal_successor_laws(tmp_path, law):
     lt = lambda a, b: _app("Int.lt", a, b)
     successor = lambda a: _app("Int.add", a, _int_literal(1))
     claims = {
+        "Int.lt.unshiftBoth": lambda a, b: _arrow(lt(_app("Int.succ", a), _app("Int.succ", b)), lt(a, b)),
         "Int.le.ltSuccessor": lambda a, b: _arrow(_app("Int.le", a, b), lt(a, successor(b))),
         "lt_add_one_le": lambda a, b: _arrow(lt(a, successor(b)), _app("Int.le", a, b)),
         "lt_succ_le": lambda a, b: _arrow(lt(a, b), _app("Int.le", successor(a), b)),
         "lt_succ_fwd": lambda a, b: _arrow(lt(a, successor(b)), _arrow(lt(b, a), _app("logic.False"))),
     }
     assert declarations[-1]["type"] == _pi(_INT, lambda a: _pi(_INT, lambda b: claims[law](a, b)))
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("direction", ["to", "from"])
+@pytest.mark.parametrize("sign", ["Natural", "Negative"])
+def test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direction, sign):
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_least import _bounded_least_declarations
+    from logos.foundation_v2.arithmetic_order import _order_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_laws import _nominal_linear_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_naturals import (
+        _nominal_natural_order_declarations, _nominal_negative_natural_order_declarations,
+    )
+    from logos.foundation_v2.arithmetic_order_nominal_step import _nominal_step_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    units = _required_declarations(_order_declarations(), ["Order.unit", "Order.empty"])
+    declarations = _required_declarations(
+        _registry() + units + _equality_declarations() + _magnitude_induction_declarations()
+        + _bounded_least_declarations() + _nominal_nonnegative_declarations() + _nominal_path_declarations()
+        + _nominal_linear_declarations() + _nominal_trichotomy_declarations()
+        + _nominal_step_declarations() + _nominal_natural_order_declarations()
+        + _nominal_negative_natural_order_declarations(),
+        [f"Int.lt.{direction}{sign}Numerals"],
+    )
     _replay(tmp_path, declarations[:-1], declarations[-1])
