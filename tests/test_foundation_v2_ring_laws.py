@@ -7,21 +7,25 @@ import subprocess
 
 import pytest
 
-from logos.foundation_v2.arithmetic import _app, _arithmetic_declarations, _pi, _required_declarations
-from logos.foundation_v2.arithmetic_compact import _MAGNITUDE
+from logos.foundation_v2.arithmetic import (
+    _INT, _app, _arithmetic_declarations, _arrow, _pi, _required_declarations,
+)
+from logos.foundation_v2.arithmetic_compact import (
+    _MAGNITUDE, _MAGNITUDE_DIFFERENCE, _MAGNITUDE_SUM,
+)
 from logos.foundation_v2.arithmetic_induction import _eq, _magnitude_induction_declarations
 from logos.foundation_v2.arithmetic_ring_laws import _ring_law_declarations
+from logos.foundation_v2.arithmetic_ring_laws_signed import _signed_ring_declarations
 from tests.test_foundation_v2_math import _logic_fixture
 
 
-def _magnitude_commutativity_artifact():
-    target = "Magnitude.addComm"
+def _artifact(target, extra=()):
     declarations = _required_declarations(
         _logic_fixture() + _arithmetic_declarations() + _magnitude_induction_declarations()
-        + _ring_law_declarations(), [target],
+        + _ring_law_declarations() + _signed_ring_declarations() + list(extra), [target],
     )
     for declaration in declarations:
-        if declaration["id"] in {"Digit", "Positive", "Magnitude"}:
+        if declaration["id"] in {"Digit", "Positive", "Magnitude", "Int"}:
             declaration["eliminators"] = [
                 eliminator for eliminator in declaration["eliminators"] if eliminator["sort"] == 0
             ]
@@ -45,12 +49,7 @@ def _check(tmp_path, artifact, *, strict):
     )
 
 
-@pytest.mark.parametrize("strict", [False, True])
-def test_compact_magnitude_addition_commutes(tmp_path, strict):
-    artifact = _magnitude_commutativity_artifact()
-    expected = _pi(_MAGNITUDE, lambda a: _pi(_MAGNITUDE, lambda b: _eq(
-        _MAGNITUDE, _app("Magnitude.add", a, b), _app("Magnitude.add", b, a),
-    )))
+def _assert_verified(tmp_path, artifact, expected, *, strict):
     assert artifact["declarations"][-1]["type"] == expected
     checked = _check(tmp_path, artifact, strict=strict)
     assert checked.returncode == 0, checked.stderr
@@ -62,8 +61,16 @@ def test_compact_magnitude_addition_commutes(tmp_path, strict):
 
 
 @pytest.mark.parametrize("strict", [False, True])
+def test_compact_magnitude_addition_commutes(tmp_path, strict):
+    artifact = _artifact("Magnitude.addComm")
+    expected = _pi(_MAGNITUDE, lambda a: _pi(_MAGNITUDE, lambda b: _eq(
+        _MAGNITUDE, _app("Magnitude.add", a, b), _app("Magnitude.add", b, a),
+    )))
+    _assert_verified(tmp_path, artifact, expected, strict=strict)
+
+@pytest.mark.parametrize("strict", [False, True])
 def test_compact_magnitude_addition_rejects_a_changed_commutativity_goal(tmp_path, strict):
-    artifact = _magnitude_commutativity_artifact()
+    artifact = _artifact("Magnitude.addComm")
     artifact["declarations"][-1]["type"] = _pi(_MAGNITUDE, lambda a: _pi(
         _MAGNITUDE, lambda b: _eq(_MAGNITUDE, _app("Magnitude.add", a, b), a),
     ))
@@ -72,3 +79,22 @@ def test_compact_magnitude_addition_rejects_a_changed_commutativity_goal(tmp_pat
     receipt = json.loads(rejected.stderr)
     assert receipt["status"] == "error"
     assert "type mismatch" in receipt["error"]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_general_signed_dispatch_commutes_with_a_commutative_sum(tmp_path, strict):
+    def expected_with(add, difference):
+        premise = _pi(_MAGNITUDE, lambda a: _pi(_MAGNITUDE, lambda b: _eq(
+            _MAGNITUDE, _app(add, a, b), _app(add, b, a),
+        )))
+        result = _pi(_INT, lambda a: _pi(_INT, lambda b: _eq(
+            _INT, _app("Int.addGeneralByStrategy", add, difference, a, b),
+            _app("Int.addGeneralByStrategy", add, difference, b, a),
+        )))
+        return _arrow(premise, result)
+
+    expected = _pi(_MAGNITUDE_SUM, lambda add: _pi(
+        _MAGNITUDE_DIFFERENCE, lambda difference: expected_with(add, difference),
+    ))
+    artifact = _artifact("Ring.signedGeneralCommutativity")
+    _assert_verified(tmp_path, artifact, expected, strict=strict)
