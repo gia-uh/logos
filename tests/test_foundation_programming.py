@@ -371,3 +371,19 @@ def test_program_replay_rejects_redefined_global_with_same_type_and_valid_proof(
     candidates[key] = candidate
     with pytest.raises(_ObligationReplayError, match="environment differs"):
         _check_program(first, candidates=candidates, **options)
+
+
+@function
+def short_circuit_division(divisor: int) -> int:
+    if divisor == 0 or 1 // divisor == 1:
+        return 1
+    else:
+        return 0
+
+
+def test_division_definedness_respects_short_circuiting():
+    from logos.proofs import prove_condition
+
+    plan, = _source_obligations(short_circuit_division)
+    assert short_circuit_division(0) == 1
+    assert prove_condition(plan.conditions["division0.nonzero"]) is not None

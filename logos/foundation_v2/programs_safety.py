@@ -4,23 +4,11 @@ from __future__ import annotations
 from dataclasses import fields
 from typing import Mapping
 
-from logos.expr import App, Div, Eq, Expr, Implies, Lit, Not, Nth
+from logos.expr import And, App, Div, Eq, Expr, Implies, Lit, Not, Nth, Or
 from logos.helpers import structural_eq, substitute_symbols
 from logos.programs import Assign, Call, If, Program, Return, While
 from logos.proofs import _close
 from logos.sequence import length
-
-
-def _subexpressions(expression: Expr):
-    yield expression
-    for field in fields(expression):
-        value = getattr(expression, field.name)
-        if isinstance(value, Expr):
-            yield from _subexpressions(value)
-        elif isinstance(value, (tuple, list)):
-            for element in value:
-                if isinstance(element, Expr):
-                    yield from _subexpressions(element)
 
 
 def _execution_conditions(program: Program, original: Mapping[str, Expr]) -> dict[str, Expr]:
@@ -38,15 +26,31 @@ def _execution_conditions(program: Program, original: Mapping[str, Expr]) -> dic
         goals[f"{kind}{index}.{label}"] = goal
 
     def evaluated(expression, path, state):
-        for node in _subexpressions(expression):
+        def check(node, guard):
+            if isinstance(node, (And, Or)):
+                check(node.left, guard)
+                left = substitute_symbols(node.left, state)
+                reached = left if isinstance(node, And) else Not(left)
+                check(node.right, guard & reached)
+                return
             if isinstance(node, Div):
                 if not isinstance(node.right, Lit) or node.right.value == 0:
                     value = substitute_symbols(node.right, state)
-                    obligation("division", "nonzero", path, Not(Eq(value, Lit(0))))
+                    obligation("division", "nonzero", guard, Not(Eq(value, Lit(0))))
             elif isinstance(node, Nth):
                 seq = substitute_symbols(node.seq, state)
                 index = substitute_symbols(node.index, state)
-                obligation("read_path", "bounds", path, (Lit(0) <= index) & (index < length(seq)))
+                obligation("read_path", "bounds", guard, (Lit(0) <= index) & (index < length(seq)))
+            for field in fields(node):
+                value = getattr(node, field.name)
+                if isinstance(value, Expr):
+                    check(value, guard)
+                elif isinstance(value, (tuple, list)):
+                    for element in value:
+                        if isinstance(element, Expr):
+                            check(element, guard)
+
+        check(expression, path)
         return substitute_symbols(expression, state)
 
     def walk(statements, path, state):
@@ -70,6 +74,8 @@ def _execution_conditions(program: Program, original: Mapping[str, Expr]) -> dic
             value = App(first.callee.name, actuals, first.function)
             mapping = {id(param.var): arg for param, arg in zip(callee.params, actuals, strict=True)}
             mapping[id(callee.result.var)] = value
+            if not callee.requires_clauses:
+                obligation("call_path", "requires", path, substitute_symbols(callee.requires, mapping))
             for required in callee.requires_clauses:
                 obligation("call_path", f"requires.{required.name}", path,
                            substitute_symbols(required.expr, mapping))
