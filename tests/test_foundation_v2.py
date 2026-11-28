@@ -569,6 +569,36 @@ def test_linear_literal_comparisons_check_without_inventing_premises():
         verify_artifact(bundle(false, node("linear", conclusion=false, terms=[])), strict=True)
 
 
+@pytest.mark.parametrize(("tag", "left", "right"), [
+    ("le", node("add", left=node("int", value="18"), right=node("int", value="18")),
+     node("int", value="36")),
+    ("lt", node("sub", left=node("int", value="20"), right=node("int", value="2")),
+     node("int", value="19")),
+])
+def test_ground_linear_accepts_affine_constant_sides(tag, left, right):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    goal = node(tag, left=left, right=right)
+    verify_artifact(bundle(goal, node("linear", conclusion=goal, terms=[])), strict=True)
+
+
+@pytest.mark.parametrize(("tag", "left", "right"), [
+    ("lt", node("add", left=node("int", value="18"), right=node("int", value="18")),
+     node("int", value="36")),
+    ("le", node("add", left=node("int", value="18"), right=node("int", value="18")),
+     node("int", value="35")),
+])
+def test_ground_linear_rejects_a_false_affine_comparison(tag, left, right):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    goal = node(tag, left=left, right=right)
+    with pytest.raises(LogosProofError, match="linear literal comparison is false"):
+        verify_artifact(bundle(goal, node("linear", conclusion=goal, terms=[])), strict=True)
+    # The same normalized constant must not certify the strict version of an
+    # equality, or an inequality the affine values do not satisfy.
+    with pytest.raises(LogosProofError, match="linear literal comparison is false|type mismatch"):
+        verify_artifact(bundle(node("lt", left=node("int", value="36"), right=node("int", value="36")),
+                               node("linear", conclusion=goal, terms=[])), strict=True)
+
+
 def test_unused_generated_eliminators_are_omitted_from_native_evidence():
     from logos.foundation_v2.translate import LegacyTranslator
 
