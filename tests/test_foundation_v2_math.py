@@ -543,3 +543,26 @@ def test_signed_steps_are_inverse(tmp_path, outer, inner):
         _INT, _app(f"Int.{outer}", _app(f"Int.{inner}", n)), n,
     ))
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_compact_difference_self(tmp_path):
+    from logos.foundation_v2.arithmetic import _pi
+    from logos.foundation_v2.arithmetic_compact import _MAGNITUDE
+    from logos.foundation_v2.arithmetic_difference import _difference_declarations
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _eq
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _equality_declarations()
+        + _difference_declarations(), ["Int.differenceSelf"],
+    )
+    assert declarations[-1]["type"] == _pi(_MAGNITUDE, lambda m: _eq(
+        _INT, _app("Int.difference", m, m), _int_literal(0),
+    ))
+    # These compact data families need only elimination into small types here.
+    for declaration in declarations:
+        if declaration["id"] in {"Digit", "Positive", "Magnitude", "Int"}:
+            declaration["eliminators"] = [
+                eliminator for eliminator in declaration["eliminators"] if eliminator["sort"] == 0
+            ]
+    _replay(tmp_path, declarations[:-1], declarations[-1])
