@@ -1,4 +1,4 @@
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -337,6 +337,21 @@ pub fn integer(value: &str) -> Result<BigInt, String> {
         .map_err(|_| "invalid signed decimal integer literal".into())
 }
 
+/// Python's `//` on integers floors toward negative infinity. BigInt `/`
+/// truncates toward zero, so correct the quotient when the signs differ and
+/// the division is inexact. Both signs of the divisor are supported; a zero
+/// divisor is refused before this helper runs.
+fn floor_quotient(dividend: &BigInt, divisor: &BigInt) -> BigInt {
+    let quotient = dividend / divisor;
+    let remainder = dividend % divisor;
+    let opposite_signs = (dividend.sign() == Sign::Minus) != (divisor.sign() == Sign::Minus);
+    if remainder.sign() != Sign::NoSign && opposite_signs {
+        quotient - 1
+    } else {
+        quotient
+    }
+}
+
 fn literal(value: BigInt) -> Result<Proposition, String> {
     if value.bits() > MAX_INT_BITS {
         return Err("integer conversion exceeds resource limit".into());
@@ -436,7 +451,7 @@ fn normalize(
                     if b == 0.into() {
                         return Err("integer division by zero".into());
                     }
-                    literal(a / b)
+                    literal(floor_quotient(&a, &b))
                 }
                 _ => Ok(binary!(Div, left, right)),
             }
