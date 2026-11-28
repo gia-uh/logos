@@ -25,6 +25,7 @@ _TARGETS = (
     "Positive.compareEqStep",
     "Magnitude.compareChainZero",
     "Magnitude.compareChainPositive",
+    "Positive.chainOf",
 )
 
 

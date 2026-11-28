@@ -23,9 +23,13 @@ composes the three bit chains twice through ``Order.lexChain``.
 returns it by conversion. ``Magnitude.compareChainZero`` and
 ``Magnitude.compareChainPositive`` lift the high part across the zero/positive
 shapes in four leaves each, and the second takes the positive chain as its
-only hypothesis. They are the pieces of the positive rung, but the artifact
-that also carries the digit proof exceeds 250,000 work units, so that rung is
-not registered.
+only hypothesis. They are the pieces of the positive rung, but the rung is measured far past
+the budget: on the frozen diagnostic profile the declaration prefix already
+costs 553,362 work units and ``Positive.compareChain`` itself 666,717 (total
+1,396,281 against 250,000), after ``Positive.chainOf`` had already cut the
+final term from 1,553,985. The induction is not merely sharing a budget with
+the digit proof; it is the dominant cost. The source is preserved here and the
+declaration is not registered.
 
 Measured with the frozen checker (SHA-256 ``9a6f0cd7…``): every theorem here
 replays under ``--strict`` with an empty assumption list, and the whole
@@ -573,6 +577,108 @@ def _high_chain_positive():
     )
 
 
+
+
+def _positive_chain_of():
+    """Compose a positive triple from the three comparison equations and chains.
+
+    All the work that repeats in every induction case lives here once: the
+    lexicographic chain on the two component chains and the transport of its
+    three products to the three ``compare`` terms.
+    """
+
+    def claim(a, b, c, p, q, r, l1, l2, l3):
+        return _arrow(
+            _eq(_CMP, _compare(a, b), _lex(p, l1)),
+            _arrow(
+                _eq(_CMP, _compare(b, c), _lex(q, l2)),
+                _arrow(
+                    _eq(_CMP, _compare(a, c), _lex(r, l3)),
+                    _arrow(_chain(p, q, r), _arrow(
+                        _chain(l1, l2, l3), _chain(_compare(a, b), _compare(b, c), _compare(a, c)))),
+                ),
+            ),
+        )
+
+    def proof(a, b, c, p, q, r, l1, l2, l3):
+        def body(first, second, third, high, low):
+            value = _app("Order.lexChain", p, q, r, high, l1, l2, l3, low)
+            return _app(
+                "Order.chainCongr",
+                _lex(p, l1), _compare(a, b), _lex(q, l2), _compare(b, c),
+                _lex(r, l3), _compare(a, c),
+                _symm(_compare(a, b), _lex(p, l1), first),
+                _symm(_compare(b, c), _lex(q, l2), second),
+                _symm(_compare(a, c), _lex(r, l3), third),
+                value,
+            )
+
+        return _lambda(_eq(_CMP, _compare(a, b), _lex(p, l1)), lambda first: _lambda(
+            _eq(_CMP, _compare(b, c), _lex(q, l2)), lambda second: _lambda(
+                _eq(_CMP, _compare(a, c), _lex(r, l3)), lambda third: _lambda(
+                    _chain(p, q, r), lambda high: _lambda(
+                        _chain(l1, l2, l3), lambda low:
+                            body(first, second, third, high, low))))))
+
+    domains = [_POSITIVE, _POSITIVE, _POSITIVE] + [_CMP] * 6
+    return _theorem(
+        "Positive.chainOf",
+        _nested(_pi, domains, claim),
+        _nested(_lambda, domains, proof),
+    )
+
+
+def _positive_chain():
+    """chain (compare a b) (compare b c) (compare a c), by induction on a."""
+
+    def claim(a, b, c):
+        return _chain(_compare(a, b), _compare(b, c), _compare(a, c))
+
+    def compose(a, b, c, high, low):
+        return _app(
+            "Positive.chainOf", a, b, c,
+            _magnitude_compare(_high(a), _high(b)),
+            _magnitude_compare(_high(b), _high(c)),
+            _magnitude_compare(_high(a), _high(c)),
+            _digit_compare(_low(a), _low(b)),
+            _digit_compare(_low(b), _low(c)),
+            _digit_compare(_low(a), _low(c)),
+            _app("Positive.compareEqStep", a, b),
+            _app("Positive.compareEqStep", b, c),
+            _app("Positive.compareEqStep", a, c),
+            high, low,
+        )
+
+    def last_case(d):
+        a = _positive_literal(d)
+        def body(b):
+            return _lambda(_POSITIVE, lambda c: compose(
+                a, b, c,
+                _app("Magnitude.compareChainZero", _high(b), _high(c)),
+                _app("Digit.compareChain", _digit(d), _low(b), _low(c))))
+        return _lambda(_POSITIVE, body)
+
+    def more(la, ha, ih):
+        a = _more(la, ha)
+        def body(b):
+            def inner(c):
+                high = _app("Magnitude.compareChainPositive", ha, _high(b), _high(c),
+                    _lambda(_POSITIVE, lambda py: _lambda(_POSITIVE, lambda pz:
+                        _app(_app(ih, py), pz))))
+                return compose(a, b, c, high,
+                               _app("Digit.compareChain", la, _low(b), _low(c)))
+            return _lambda(_POSITIVE, inner)
+        return _lambda(_POSITIVE, body)
+
+    motive = lambda a: _pi(_POSITIVE, lambda b: _pi(_POSITIVE, lambda c: claim(a, b, c)))
+    return _theorem(
+        "Positive.compareChain",
+        _pi(_POSITIVE, motive),
+        _lambda(_POSITIVE, lambda a: _positive_induct(
+            motive, [last_case(d) for d in range(1, 8)], more, a)),
+    )
+
+
 def _declarations():
     return [
         _chain_inductive(),
@@ -592,4 +698,6 @@ def _declarations():
         _positive_step_equation(),
         _high_chain_zero(),
         _high_chain_positive(),
+        _positive_chain_of(),
+        _positive_chain(),
     ]
