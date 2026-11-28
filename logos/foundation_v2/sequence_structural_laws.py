@@ -183,16 +183,9 @@ def _concat_left_at_zero():
 
 
 def _concat_length_left_singleton():
-    from .arithmetic_addition import _add_one_nonnegative_declarations
+    from .arithmetic_addition import _prove_add_one_nonnegative
 
-    # Reuse the dispatch proof term directly. Referring to the named theorem
-    # also checks its application against the sequence expansion, exceeding
-    # the cumulative work cap for this target.
-    addition = next(
-        declaration["body"] for declaration in _add_one_nonnegative_declarations()
-        if declaration["id"] == "Int.addOneNonnegative"
-    )
-
+    # Build the shared proof term here to stay within the cumulative work cap.
     def bind(binder, body):
         return binder(_INT, lambda head: binder(_SEQ, lambda ys: body(head, ys)))
 
@@ -205,7 +198,7 @@ def _concat_length_left_singleton():
 
     return _theorem(
         "Seq.concatLengthLeftSingleton", bind(_pi, claim),
-        bind(_lambda, lambda _, ys: _app(addition, _app("Seq.magnitudeLen", ys))),
+        bind(_lambda, lambda _, ys: _prove_add_one_nonnegative(_app("Seq.magnitudeLen", ys))),
     )
 
 
