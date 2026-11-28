@@ -65,3 +65,74 @@ def test_strict_foundation_replay_checks_target_type_and_source(tmp_path):
     artifact["declarations"][-1]["body"] = {"tag": "var", "index": 99}
     with pytest.raises(ObligationReplayError, match="exited 1"):
         replay(artifact)
+
+
+def test_legacy_production_loop_keeps_target_and_checks_dynamic_divisors():
+    from book.examples.punycode_adapt import adapt
+    from logos.helpers import structural_eq
+
+    chapter = Path(__file__).resolve().parents[1] / "book/chapters/13-production-contract.md"
+    declaration = next(
+        block for block in chapter.read_text().split("```")
+        if "@logos.theorem(about=adapt)" in block
+    ).partition("\n")[2]
+    namespace = {"__name__": "frozen_production_contract"}
+    declaration = declaration.replace("from examples.punycode_adapt import adapt", "")
+    namespace["adapt"] = adapt
+    exec(declaration, namespace)
+    theorem = namespace["adapt_bias_nonnegative"]
+    plan, = source_obligations(theorem)
+    assert structural_eq(theorem.statement, plan.contract)
+    assert tuple(plan.conditions) == (
+        "loop0.preserve", "loop0.exit", "loop0.variant_nonnegative",
+        "loop0.variant_decreases", "main", "division0.nonzero",
+        "division1.nonzero", "division2.nonzero",
+    )
+
+
+@function
+def signed_quotient() -> int:
+    return -7 // 2
+
+
+@signed_quotient.ensures
+def python_floor(*, result):
+    return result == -4
+
+
+@function
+def unknown_divisor(value: int, divisor: int) -> int:
+    return value // divisor
+
+
+def test_literal_negative_division_and_variable_definedness():
+    from logos.expr import Div, Eq, Not
+
+    static, = source_obligations(signed_quotient)
+    assert signed_quotient() == -4
+    assert tuple(static.conditions) == ("main",)
+    goal = static.conditions["main"]
+    while isinstance(goal, ForallNode):
+        goal = goal.body
+    assert isinstance(goal.consequent.left, Div)
+    assert goal.consequent.right.value == -4
+
+    dynamic, = source_obligations(unknown_divisor)
+    guard = dynamic.conditions["division0.nonzero"]
+    while isinstance(guard, ForallNode):
+        guard = guard.body
+    assert isinstance(guard.consequent, Not)
+    assert isinstance(guard.consequent.operand, Eq)
+    assert guard.consequent.operand.left.name == "divisor"
+    assert guard.consequent.operand.right.value == 0
+    with pytest.raises(ZeroDivisionError):
+        unknown_divisor(1, 0)
+
+
+def test_source_code_mutation_invalidates_generated_conditions(monkeypatch):
+    from logos.contracts import LogosContractError
+
+    source_obligations(signed_quotient)
+    monkeypatch.setattr(signed_quotient, "__code__", (lambda: -3).__code__)
+    with pytest.raises(LogosContractError, match="code object"):
+        source_obligations(signed_quotient)

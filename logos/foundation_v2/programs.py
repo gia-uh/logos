@@ -7,15 +7,19 @@ between those theorems and execution of the Python program is external.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
+import inspect
 from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, Mapping
 
+from logos.contracts import LogosContractError, ProgramTheorem, _same_code
 from logos.declarative import _is_trivial
 from logos.expr import App, Eq, Expr, ForallNode, Implies
 from logos.programs import Program
 from logos.proofs import verification_conditions
 
+from .programs_safety import division_conditions
 from .receipts import CheckedObligation, ObligationEvidence, check_obligation
 
 
@@ -48,24 +52,42 @@ def _contract(program: Program) -> Expr:
     return statement
 
 
-def source_obligations(function: Callable) -> tuple[ProgramObligations, ...]:
+def _conditions(program: Program) -> Mapping[str, Expr]:
+    return MappingProxyType({**verification_conditions(program), **division_conditions(program)})
+
+
+def source_obligations(function: Callable | ProgramTheorem) -> tuple[ProgramObligations, ...]:
     """Revalidate the source and regenerate its closed VCs, callees first."""
+    if isinstance(function, ProgramTheorem):
+        function._revalidate()
+        source = inspect.getsource(function.about).encode()
+        digest = sha256(source + b"\0" + repr(function.statement).encode()).hexdigest()
+        source_ref = f"python:{function.name}:{digest}"
+        return (ProgramObligations(
+            function.name, source_ref, function.statement, _conditions(function.program),
+        ),)
+
     root = getattr(function, "__logos_function__", None)
     if root is None or root.fn is not function:
-        raise TypeError("expected a source-bound @logos.function")
+        raise TypeError("expected a source-bound program declaration or loop theorem")
     root.revalidate()
     plans = {}
 
     def visit(declaration):
         if id(declaration) in plans:
             return
+        bindings = [(declaration.fn, declaration.translation.code)]
+        bindings.extend((clause.function, clause.code) for clause in declaration.clauses())
+        for bound, code in bindings:
+            if not _same_code(bound.__code__, code):
+                raise LogosContractError(f"{bound.__name__!r} has a different live code object")
         for call in declaration.translation.calls:
             visit(call.callee)
         program = declaration.rebuild()
         source_ref = f"python:{program.name}:{declaration.fingerprint()}"
         plans[id(declaration)] = ProgramObligations(
             program.name, source_ref, _contract(program),
-            MappingProxyType(verification_conditions(program)),
+            _conditions(program),
         )
 
     visit(root)
@@ -73,7 +95,7 @@ def source_obligations(function: Callable) -> tuple[ProgramObligations, ...]:
 
 
 def check_program(
-    function: Callable,
+    function: Callable | ProgramTheorem,
     elaborate: Callable[[str, Expr, str], ObligationEvidence],
     *,
     checker: Path,
