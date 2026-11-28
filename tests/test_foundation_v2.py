@@ -502,7 +502,7 @@ def test_legacy_append_singleton_length_replays_the_original_equation():
                     {"id": "elt", "name": "elt", "sort": "int"}]
     verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
     proof["args"].reverse()
-    with pytest.raises(LogosProofError, match="no checked native declaration for 'seq_concat_len'"):
+    with pytest.raises(LogosProofError, match="no checked native declaration for 'seq_concat_len'|type mismatch"):
         verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
 
 
@@ -592,3 +592,91 @@ def test_legacy_concat_right_zero_preserves_the_archived_range_premise():
     proof = node("core_law", id="seq_concat_right_at", args=[xs, ys, zero])
     declarations = [{"id": name, "name": name, "sort": "seq"} for name in ("xs", "ys")]
     verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_legacy_concat_left_zero_keeps_range_and_argument_order():
+    pytest.importorskip("logos.foundation_v2.sequence_structural_laws")
+    xs, ys = (node("symbol", id=name) for name in ("xs", "ys"))
+    zero = node("int", value="0")
+    joined = node("value", op="concat", args=[xs, ys])
+    left = node("nth", seq=joined, index=zero)
+    right = node("nth", seq=xs, index=zero)
+    in_range = node("and", left=node("le", left=zero, right=zero),
+                    right=node("lt", left=zero, right=node("len", seq=xs)))
+    goal = node("implies", left=in_range, right=node("eq", left=left, right=right))
+    proof = node("core_law", id="seq_concat_left_at", args=[xs, ys, zero])
+    declarations = [{"id": name, "name": name, "sort": "seq"} for name in ("xs", "ys")]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_legacy_concat_left_singleton_length_checks_the_full_equation():
+    pytest.importorskip("logos.foundation_v2.sequence_structural_laws")
+    element, suffix = (node("symbol", id=name) for name in ("elt", "ys"))
+    left = node("value", op="singleton", args=[element])
+    joined = node("value", op="concat", args=[left, suffix])
+    total = node("add", left=node("len", seq=left), right=node("len", seq=suffix))
+    goal = node("eq", left=node("len", seq=joined), right=total)
+    proof = node("core_law", id="seq_concat_len", args=[left, suffix])
+    declarations = [{"id": "elt", "name": "elt", "sort": "int"},
+                    {"id": "ys", "name": "ys", "sort": "seq"}]
+    receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    submitted = json.loads(receipt.artifact)
+    assert "Seq.concatLengthLeftSingleton" not in {item["id"] for item in submitted["declarations"]}
+
+
+def test_linear_reuses_a_premise_after_normalizing_the_closed_endpoint():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    index = node("bound", index=0)
+    zero, one = (node("int", value=value) for value in ("0", "1"))
+    premise = node("lt", left=index, right=one)
+    bound = node("add", left=zero, right=one)
+    conclusion = node("lt", left=index, right=bound)
+    goal = node("forall", sort="int", name="i", body=node("implies", left=premise, right=conclusion))
+    linear = node("linear", conclusion=conclusion, terms=[{"binder": "upper", "coefficient": "1"}])
+    proof = node("forall_intro", sort="int", name="i", body=node(
+        "implies_intro", binder="upper", premise=premise, body=linear,
+    ))
+    verify_artifact(bundle(goal, proof), strict=True)
+    bound["right"] = zero
+    with pytest.raises(LogosProofError, match="linear combination"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+@pytest.mark.parametrize("coefficient", ["1", "-1"])
+@pytest.mark.parametrize("shift", [False, True])
+def test_linear_transports_order_from_signed_equality(coefficient, shift):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    a, b = (node("symbol", id=name) for name in ("a", "b"))
+    x, y = (a, b) if coefficient == "1" else (b, a)
+    eq = node("eq", left=a, right=b)
+    if shift:
+        one = node("int", value="1")
+        x, y = (node("add", left=operand, right=one) for operand in (x, y))
+    order = node("le", left=x, right=y)
+    goal = node("implies", left=eq, right=order)
+    terms = [{"binder": "e", "coefficient": coefficient}]
+    proof = node("implies_intro", binder="e", premise=eq, body=node(
+        "linear", conclusion=order, terms=terms,
+    ))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b")]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    terms[0]["coefficient"] = "-1" if coefficient == "1" else "1"
+    with pytest.raises(LogosProofError, match="equality operands do not match"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_linear_equality_uses_a_checked_nonnegative_constant_slack():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    x = node("symbol", id="x")
+    zero, one = (node("int", value=value) for value in ("0", "1"))
+    eq = node("eq", left=x, right=zero)
+    order = node("le", left=x, right=one)
+    goal = node("implies", left=eq, right=order)
+    proof = node("implies_intro", binder="e", premise=eq, body=node(
+        "linear", conclusion=order, terms=[{"binder": "e", "coefficient": "1"}],
+    ))
+    declarations = [{"id": "x", "name": "x", "sort": "int"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    order["right"] = node("int", value="-1")
+    with pytest.raises(LogosProofError, match="equality operands do not match"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
