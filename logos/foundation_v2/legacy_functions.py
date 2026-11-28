@@ -7,14 +7,17 @@ def _bind_functions(translator, entries, _scope):
     translator.legacy_functions = {}
     for index, entry in enumerate(entries):
         id_ = entry["id"]
-        if entry.get("recursor") is not None:
-            raise TranslationError(f"no checked native recursor for {id_!r}")
         scope = translator._scope
         result, result_level = translator.sort(entry["result"], scope)
         parameters = [translator.sort(tag, scope) for tag in entry["params"]]
         domains = [domain for domain, _ in parameters]
         function_type = translator._close(result, domains, w.pi)
-        if entry.get("body") is None:
+        if entry.get("recursor") is not None:
+            handler = translator.recursor_handler
+            if handler is None:
+                raise TranslationError(f"no checked native recursor for {id_!r}")
+            function, captures = handler(translator, entry, scope, parameters, (result, result_level))
+        elif entry.get("body") is None:
             function_level = max([result_level, *(level for _, level in parameters)])
             translator._domains.append(function_type)
             translator._scope = scope.value(function_type, function_level, symbol=id_)

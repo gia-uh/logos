@@ -187,10 +187,12 @@ def _linear(translator, node, scope):
         numerator, _, denominator = coefficient.partition("/")
         if int(numerator) == 0 or int(numerator) != int(denominator or "1"):
             raise TranslationError("no checked native linear combination for this coefficient")
-    if goal["tag"] not in {"le", "lt"}:
-        raise TranslationError("no checked native linear combination for this judgment")
     premises = [translator.proof({"tag": "hyp_ref", "binder": term["binder"]}, scope)
                 for term in coefficients]
+    if goal["tag"] == "false":
+        return _order_contradiction(translator, premises, scope)
+    if goal["tag"] not in {"le", "lt"}:
+        raise TranslationError("no checked native linear combination for this judgment")
     claim, level = translator.formula(goal, scope)
     if len(premises) > 1:
         return _order_chain(translator, premises, claim, level)
@@ -212,15 +214,38 @@ def _linear(translator, node, scope):
     raise TranslationError("no checked native linear combination for this judgment")
 
 
-def _order_chain(translator, premises, claim, level):
-    def comparison(term):
-        head, endpoints = _spine(term)
-        if head not in (w.global_("Int.le"), w.global_("Int.lt")) or len(endpoints) != 2:
-            raise TranslationError("linear order chains require integer order premises")
-        return head["id"].split(".")[1], *endpoints
+def _comparison(translator, term):
+    head, endpoints = _spine(translator._unfold_function_type(term))
+    if head not in (w.global_("Int.le"), w.global_("Int.lt")) or len(endpoints) != 2:
+        raise TranslationError("linear order chains require integer order premises")
+    return head["id"].split(".")[1], *endpoints
 
-    relationship, start, end = comparison(claim)
-    remaining = [(comparison(premise.type), premise.term) for premise in premises]
+
+def _order_contradiction(translator, premises, scope):
+    comparisons = [_comparison(translator, premise.type) for premise in premises]
+    if not any(kind == "lt" for kind, *_ in comparisons):
+        raise TranslationError("linear contradiction requires a strict premise")
+    false = translator.logic.false()
+    if len(premises) == 2:
+        strict, other = sorted(zip(comparisons, premises), key=lambda item: item[0][0] != "lt")
+        (_, left, right), lt_proof = strict
+        (kind, lower, upper), le_proof = other
+        zero = translator.term({"tag": "int", "value": "0"}, scope).term
+        if kind == "le" and upper == left and lower == right == zero:
+            translator.logic.eliminate(false, 0)
+            bridge = require(translator, "zero_le_not_lt")
+            return Proof(w.app(bridge, left, le_proof.term, lt_proof.term), false, 0)
+    _, start, _ = comparisons[0]
+    claim = w.app(require(translator, "Int.lt"), start, start)
+    cycle = _order_chain(translator, premises, claim, 0)
+    translator.logic.eliminate(false, 0)
+    irreflexive = require(translator, "lt_irrefl")
+    return Proof(w.app(irreflexive, start, cycle.term), false, 0)
+
+
+def _order_chain(translator, premises, claim, level):
+    relationship, start, end = _comparison(translator, claim)
+    remaining = [(_comparison(translator, premise.type), premise.term) for premise in premises]
     route = []
     current = start
     while remaining:
@@ -255,7 +280,8 @@ def _linear_step(translator, goal, scope, binder, premise, lemma, *arguments):
 
 
 def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handlers=None,
-                       math_registry=_registry, abstract_globals=("Int.lt",), **options):
+                       math_registry=_registry, abstract_globals=("Int.lt",),
+                       recursor_handler=None, **options):
     """Build a translator with the checked arithmetic and sequence handlers."""
     translator = LegacyTranslator(
         sort_handlers={"int": _sort, "seq": _sort, "pair": _pair_sort},
@@ -268,4 +294,5 @@ def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handle
         **options,
     )
     translator.math_registry = math_registry
+    translator.recursor_handler = recursor_handler
     return translator

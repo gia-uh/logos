@@ -338,3 +338,72 @@ def test_legacy_proposition_definition_can_be_used_by_a_logical_eliminator():
     ))
     declarations = [{"id": "P", "name": "P", "sort": "prop"}]
     verify_artifact(bundle(goal, proof, functions=[definition], declarations=declarations), strict=True)
+
+
+def test_linear_contradiction_uses_both_original_bounds():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    integer = node("bound", index=0)
+    zero = node("int", value="0")
+    lower = node("le", left=zero, right=integer)
+    upper = node("lt", left=integer, right=zero)
+    false = node("false")
+    nested = node("implies", left=lower, right=node("implies", left=upper, right=false))
+    goal = node("forall", name="i", sort="int", body=nested)
+    terms = [{"binder": name, "coefficient": "1"} for name in ("hi", "lo")]
+    proof = node("forall_intro", name="i", sort="int", body=node(
+        "implies_intro", binder="lo", premise=lower, body=node(
+            "implies_intro", binder="hi", premise=upper, body=node(
+                "linear", conclusion=false, terms=terms,
+            ),
+        ),
+    ))
+    verify_artifact(bundle(goal, proof), strict=True)
+    terms[0]["binder"] = "lo"
+    with pytest.raises(LogosProofError, match="strict premise"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+def test_selected_invalid_lemma_rejects_while_unused_body_does_not_affect_replay():
+    fixtures = Path(__file__).resolve().parents[1] / "checker/tests/fixtures/portable"
+    selected = (fixtures / "selected-invalid-lemma.logos").read_bytes()
+    unused = (fixtures / "unused-invalid-lemma.logos").read_bytes()
+    assert verify_artifact(unused)
+    with pytest.raises(LogosProofError):
+        verify_artifact(selected)
+    with pytest.raises(LogosProofError) as denied:
+        verify_artifact(unused, strict=True)
+    assert denied.value.details["exit_code"] == 3
+    assert [postulate["id"] for postulate in denied.value.details["judgment"]["assumptions"]] == ["A"]
+
+
+def test_legacy_recursor_provider_checks_definition_and_base_evidence():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    from logos.foundation_v2.legacy_functions import _call
+    from logos.foundation_v2.legacy_math import _legacy_translator
+    from logos.foundation_v2.translate import Proof
+
+    zero = node("int", value="0")
+    recursor = {"id": "zero", "name": "zero", "params": ["int"], "result": "int",
+                "recursor": {"base": zero, "step": zero}}
+    call = node("app", id="zero", args=[zero])
+    goal = node("eq", left=call, right=zero)
+    raw = bundle(goal, node("recursor_base", id="zero"), functions=[recursor])
+
+    def bind(translator, entry, scope, parameters, result):
+        (domain, _), = parameters
+        output, _ = result
+        term = translator.term(entry["recursor"]["base"], scope).term
+        function = translator.add(wire.definition(
+            "test.recursor", wire.pi(domain, output), wire.lam(domain, term),
+        ))
+        return function, ()
+
+    def base(translator, evidence, scope):
+        result = _call(translator, {**call, "id": evidence["id"]}, scope)
+        value = translator.term(zero, scope)
+        return Proof(translator._refl(value), translator._equality(result, value.term), 0)
+
+    translator = _legacy_translator(recursor_handler=bind, proof_handlers={"recursor_base": base})
+    verify_artifact(import_artifact(raw, translator=translator), strict=True)
+    with pytest.raises(LogosProofError, match="no checked native recursor"):
+        verify_artifact(raw, strict=True)
