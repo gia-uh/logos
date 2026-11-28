@@ -128,3 +128,36 @@ def test_compact_rejects_stamp_mutation(tmp_path, offset):
         tmp_path, _compact_declarations(), _int_literal(_TRACE_STAMP + offset), _TRACE_STAMP,
         literal=_int_literal, expected_exit=1,
     )
+
+
+@pytest.mark.parametrize("n", [0, 1, -1, 8, -9, _TRACE_STAMP, -_TRACE_STAMP, (1 << 255) - 1])
+@pytest.mark.parametrize("operation,calculate", [
+    ("Int.succ", lambda n: n + 1),
+    ("Int.pred", lambda n: n - 1),
+    ("Int.neg", lambda n: -n),
+])
+def test_compact_signed_steps(tmp_path, n, operation, calculate):
+    from logos.foundation_v2.arithmetic_compact import (
+        _compact_declarations, _compact_step_declarations, _int_literal,
+    )
+
+    _int_conversion(
+        tmp_path, _compact_declarations() + _compact_step_declarations(),
+        _app(operation, _int_literal(n)), calculate(n), literal=_int_literal,
+    )
+
+
+@pytest.mark.parametrize("a,b", [
+    (7, 1), (64, 17), (-36, 55), (53, -60), (-25, -63), (-100, 100),
+    (_TRACE_STAMP, 1), (_TRACE_STAMP, -1), (-_TRACE_STAMP, 1),
+])
+@pytest.mark.parametrize("operation,calculate", [("Int.add", lambda a, b: a + b), ("Int.sub", lambda a, b: a - b)])
+def test_compact_signed_arithmetic(tmp_path, operation, calculate, a, b):
+    from logos.foundation_v2.arithmetic_compact import (
+        _compact_add_declarations, _compact_declarations, _compact_step_declarations, _int_literal,
+    )
+
+    _int_conversion(
+        tmp_path, _compact_declarations() + _compact_step_declarations() + _compact_add_declarations(),
+        _app(operation, _int_literal(a), _int_literal(b)), calculate(a, b), literal=_int_literal,
+    )
