@@ -1067,3 +1067,85 @@ Prove and write an exact claim only after strict Rust verification.
 `verify_claim(formula: Formula, bound: int, path: str | Path, *, trace: Trace | None=None, expect: bool=True, timeout: float | None=None) -> ProofReceipt` on `TemporalModel`.
 
 Rebuild the exact target from the declaration and strictly replay its proof.
+
+## Finite directed graphs
+
+[Paths and separators you can replay](what-can-you-reach.html).
+
+### logos.domains.graphs.DirectedGraph
+
+Import with `from logos.domains.graphs import DirectedGraph`.
+
+`DirectedGraph(vertices: Iterable[State], edges: Iterable[tuple[State, State]], *, order: Mapping[State, int] | None=None)`
+
+An explicit finite directed graph with an optional vertex order.
+
+### DirectedGraph.outgoing
+
+`outgoing(vertex: State) -> tuple[State, ...]` on `DirectedGraph`.
+
+The declared successors of a vertex, in universe order.
+
+### DirectedGraph.replay
+
+`replay(path: GraphPath, *, source: State, target: State) -> GraphPath` on `DirectedGraph`.
+
+Require a path with exact endpoints and legal successive edges.
+
+### DirectedGraph.separates
+
+`separates(subset: Iterable[State], *, source: State, target: State) -> frozenset[State]` on `DirectedGraph`.
+
+Require a vertex subset that contains the source, excludes the target and is closed under every outgoing edge.
+
+### DirectedGraph.explain
+
+`explain(source: State, target: State) -> Reachability` on `DirectedGraph`.
+
+Search from source to target and return a path or a separator.
+
+### DirectedGraph.order_increases
+
+`order_increases() -> bool` on `DirectedGraph`.
+
+Whether every edge strictly increases the declared vertex order.
+
+### DirectedGraph.export
+
+`export(answer: Reachability, path: str | Path) -> ProofReceipt` on `DirectedGraph`.
+
+Check the answer, verify its evidence with Rust, then write it.
+
+### DirectedGraph.verify
+
+`verify(answer: Reachability, path: str | Path) -> ProofReceipt` on `DirectedGraph`.
+
+Rebuild the exact target from this graph and answer, then strict-replay.
+
+### logos.domains.graphs.GraphPath
+
+Import with `from logos.domains.graphs import GraphPath`.
+
+A nonempty vertex sequence; each consecutive pair is one directed edge.
+
+### logos.domains.graphs.Reachability
+
+Import with `from logos.domains.graphs import Reachability`.
+
+One source-target answer: a path when reachable, a separator otherwise.
+
+### logos.domains.graphs.path_order_lemma
+
+Import with `from logos.domains.graphs import path_order_lemma`.
+
+`path_order_lemma(start: Int, middle: Int, end: Int)`
+
+Two edges that each raise the vertex order leave the start below the end.
+
+### logos.domains.graphs.check_all
+
+Import with `from logos.domains.graphs import check_all`.
+
+`check_all()`
+
+Check the path-order lemma with the installed Rust verifier.

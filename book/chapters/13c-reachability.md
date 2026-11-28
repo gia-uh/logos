@@ -1,0 +1,381 @@
+---
+theme: book
+title: What Can You Reach?
+stem: what-can-you-reach
+---
+
+# What Can You Reach?
+
+## Why an edge-closed set contains the whole path
+
+Let a directed graph have any vertex set, let \(S\) be a set of its vertices,
+and take a finite path from \(u\) to \(v\). Assume that each directed edge
+out of \(S\) leads back into \(S\), and that \(u \in S\). Then \(v \in S\).
+A path can repeat vertices. A one-vertex path has zero edges.
+
+Logos represents the relevant part of the graph by a numbered adjacency
+matrix and \(S\) by a membership sequence. A slot with value `1` denotes an
+edge or a member. For a path in any graph, including an infinite one, take the
+finite set of distinct vertices occurring in the path and number them. Keep
+all directed edges between those vertices and intersect \(S\) with the numbered
+vertex set. Every path edge survives and closure is inherited from \(S\).
+Membership at either endpoint has the same meaning before and after numbering.
+
+The theorem takes the adjacency matrix, the membership sequence and the
+nonempty vertex sequence as parameters. It proves membership at any in-range
+endpoint of a prefix. The induction starts at index zero, where membership
+is given. At index \(k + 1\), the path hypothesis supplies the edge from
+\(k\) and the induction hypothesis supplies membership at \(k\). Apply
+closure to that edge and membership. Taking `end = length(path) - 1` gives
+membership of the final vertex.
+
+```python
+from logos import check, export_proof
+from logos.domains.graph_theory import path_membership_transport
+
+check(path_membership_transport)
+export_proof(path_membership_transport, "path-transport.logos")
+```
+
+```bash
+logos check --strict path-transport.logos
+```
+
+## Instance-specific example: a finite reachability query
+
+The graph below has six vertices and five directed edges. Two questions have
+answers of different shapes. Can the start reach the goal? If so, a path is
+enough. Can the start reach the island? If not, a single path cannot show it,
+because every path you try is merely one failed attempt. You need a set of
+vertices that traps the search: it contains the start, excludes the island and
+has no edge leaving it.
+
+Breadth-first search answers both questions on the same graph. When it finds
+the target it returns a shortest path. When it exhausts the graph it returns
+exactly the vertices it visited, which is a closed set containing the start and
+excluding the target. The chapter turns either answer into portable evidence
+and checks it with the Rust verifier.
+
+**Prerequisites.** Chapters 6 and 13: definitions, checked lemmas and the
+difference between a Python search and a checked certificate.
+
+**Outcomes.** You will declare explicit vertices and edges, ask one search for
+both kinds of witness, replay a path and a closed separator, export and verify
+both certificates, check a path-order lemma, and see a mutation that invalidates
+an old answer.
+
+## Choose the two witnesses before the code
+
+Write down your answers before running anything.
+
+1. Find a path from `start` to `goal`. There is more than one.
+2. Find a set of vertices that contains `start`, does not contain `island` and
+   contains every successor of every vertex in the set. The set proves that no
+   legal path reaches `island`.
+
+Check the second answer edge by edge. If a member has a successor outside the
+set, the argument has a hole. Keep your two answers beside the code below and
+compare them with what the search returns.
+
+## The graph is an explicit table
+
+The fixture declares the universe, the edge set and an optional rank for every
+vertex. Nothing is inferred from a picture or from the edge list's order.
+
+```python {export=examples/graph_reachability.py}
+"""The explicit finite graph used by the reachability chapter.
+
+The module is importable on its own and contains no prose-only setup.  The
+chapter imports it as ``examples.graph_reachability``; the demo driver beside
+it runs the same declarations from a checkout or an installed wheel.
+"""
+from logos.domains.graphs import DirectedGraph
+
+START = "start"
+LEFT = "left"
+RIGHT = "right"
+GOAL = "goal"
+ISLAND = "island"
+LOOP = "loop"
+
+VERTICES = (START, LEFT, RIGHT, GOAL, ISLAND, LOOP)
+EDGES = (
+    (START, LEFT),
+    (START, RIGHT),
+    (LEFT, GOAL),
+    (RIGHT, GOAL),
+    (LOOP, LOOP),
+)
+RANKS = {START: 0, LEFT: 1, RIGHT: 1, GOAL: 2, ISLAND: 0, LOOP: 0}
+
+
+def example_graph(*, route_to_island: bool = False) -> DirectedGraph:
+    """Build the chapter graph, optionally opening a route to the island."""
+    edges = EDGES + (((START, ISLAND),) if route_to_island else ())
+    return DirectedGraph(VERTICES, edges, order=RANKS)
+
+
+def ordered_graph() -> DirectedGraph:
+    """The same vertices without the loop, where every edge raises the rank."""
+    return DirectedGraph(
+        VERTICES, tuple(edge for edge in EDGES if edge != (LOOP, LOOP)), order=RANKS
+    )
+
+
+def goal_answer(graph: DirectedGraph | None = None):
+    """The search answer for the goal: a shortest path from the start."""
+    return (graph or example_graph()).explain(START, GOAL)
+
+
+def island_answer(graph: DirectedGraph | None = None):
+    """The search answer for the island: a separating vertex subset."""
+    return (graph or example_graph()).explain(START, ISLAND)
+```
+
+`DirectedGraph` rejects a duplicate vertex, an edge endpoint outside the
+universe and an incomplete order. `GraphPath` is a nonempty tuple of vertices.
+`Reachability` carries exactly one witness: a `path` for a reachable target or
+a `separator` for an unreachable one.
+
+## The search returns a witness
+
+`explain` runs a breadth-first search in universe order. On the goal it returns
+the three-vertex path through `left`; on the island it returns the visited set.
+The isolated island is a declared vertex, so the separator can talk about it
+even though no edge touches it. Breadth-first search happens to return a
+shortest path here, but shortestness is not what the certificate proves. It
+proves that the particular path it replayed exists. A longer legal path would
+be a different certificate for the same query.
+
+```python {run}
+from examples.graph_reachability import (
+    GOAL, ISLAND, LEFT, LOOP, START, example_graph, goal_answer, island_answer,
+)
+
+graph = example_graph()
+goal = goal_answer(graph)
+island = island_answer(graph)
+print("goal path:", " -> ".join(goal.path.vertices))
+print("island separator:", sorted(island.separator))
+print("isolated island is declared:", ISLAND in graph.vertices)
+print("loop reaches itself in zero edges:", graph.explain(LOOP, LOOP).path.vertices)
+```
+
+A zero-edge path is the one-vertex path `(vertex,)`. It is how the API states
+that a vertex reaches itself. The loop vertex also has an explicit self-edge,
+but the zero-edge answer is found before any edge is followed.
+
+`replay` checks the claim the search made. It requires the exact source and
+target, then checks every vertex and every successive pair.
+
+```python {run continue}
+from logos.domains.graphs import GraphPath
+
+checked = graph.replay(goal.path, source=START, target=GOAL)
+print("checked path:", " -> ".join(checked.vertices))
+print("zero-edge self:", graph.replay(GraphPath((START,)), source=START, target=START))
+for broken in (GraphPath((START, GOAL)), GraphPath((START, LEFT))):
+    try:
+        graph.replay(broken, source=START, target=GOAL)
+    except ValueError as error:
+        print("rejected:", error)
+```
+
+The first broken path skips the middle vertex, so its only step is not an edge.
+The second reaches `left`, not `goal`, so it has the wrong endpoint even though
+its step is legal.
+
+## An unreachable answer is a closed set
+
+`separates` checks the three conditions that make a separator an argument. It
+does not search. It rejects a set that misses the start, includes the target or
+leaves a successor outside.
+
+```python {run continue}
+closed = graph.separates(
+    {"start", "left", "right", "goal"}, source=START, target=ISLAND
+)
+print("closed separator:", sorted(closed))
+try:
+    graph.separates({"start", "left", "right"}, source=START, target=ISLAND)
+except ValueError as error:
+    print("omitted successor:", error)
+```
+
+Why does closure prove unreachability? Start at any vertex in the set. The
+first edge of a legal path stays inside the set, so the second vertex is inside,
+and so on. Induction on the path length puts every vertex of the path inside the
+set. The target is outside, so no path ends there. `separates` enforces
+membership of the start, non-membership of the target and closure. The exported
+target records the separator and one checked membership or closure row for each
+finite premise.
+
+## Export evidence that binds the claim
+
+`export` builds a portable proof and refuses to write it unless the released
+Rust checker verifies the exact bytes with zero custom axioms. `verify` rebuilds
+the expected target from this graph, this query and this claimed witness before
+replaying. That is why a self-consistent fingerprint alone cannot pass: the
+target also contains a direction tag and the ground rows for every path step or
+closure edge.
+
+```python {run continue}
+from pathlib import Path
+
+reachable_file = Path("reachable.logos")
+unreachable_file = Path("unreachable.logos")
+graph.export(goal, reachable_file)
+graph.export(island, unreachable_file)
+print("reachable verified:", graph.verify(goal, reachable_file).artifact_sha256[:16])
+print("unreachable verified:", graph.verify(island, unreachable_file).artifact_sha256[:16])
+```
+
+Replay either file without Python or the module:
+
+```text
+$ logos check --strict reachable.logos
+Verified with 0 custom axioms
+$ logos check --strict unreachable.logos
+Verified with 0 custom axioms
+```
+
+The statement is a conjunction. The first row is the SHA-256 fingerprint of the
+ordered universe, edge table, order (when present), direction, source, target
+and witness. The second is a direction tag. The remaining rows are finite-table
+obligations computed in Python and checked by Rust: endpoint equalities, actual
+edge-membership disjunctions, source membership, target exclusion and a closure
+implication for every declared edge. Rust checks each ground proposition in
+turn. It does not rerun the search or compare shortest paths.
+
+A changed graph, a changed source or target, a path instead of a separator, or
+a different separator produces a different target, so `verify` rejects the old
+file before the Rust checker sees it.
+
+## The order invariant, checked once
+
+The chapter graph is not acyclic: `loop` has a self-edge. Its ranks therefore
+cannot strictly increase along every edge, and `order_increases` returns
+`False`. Remove that one edge and the ranks do increase. `path_order_lemma`
+composes two increasing edges with the existing `lt_trans` law; its proof
+function `prove_path_order_lemma` uses no graph-specific rule.
+
+```python {run continue}
+from logos.domains.graphs import check_all, path_order_lemma
+from examples.graph_reachability import ordered_graph
+
+print("all edges raise the rank:", graph.order_increases())
+print("without the loop:", ordered_graph().order_increases())
+check_all()
+print("path_order_lemma:", path_order_lemma.certified)
+path_order_lemma.check()
+print("uses zero custom axioms:", "Uses zero custom axioms." in path_order_lemma.inspect())
+```
+
+The old finite-graph chapter proved `edge(u, v) => u < v` by a case split over
+its table and then applied `lt_trans` to a two-edge path. Here the per-edge
+check is data (`order_increases`), and the composition is the same checked
+order law. Repeating the lemma along a longer path is the usual induction.
+General cycle theory and temporal liveness are a later milestone; this module
+only decides finite reachability.
+
+## A mutation that opens a route
+
+Add the edge `start -> island`. The old separator is no longer closed, the old
+certificate no longer matches, and the search now finds a path.
+
+```python {run continue}
+mutant = example_graph(route_to_island=True)
+opened = mutant.explain(START, ISLAND)
+print("mutant path:", " -> ".join(opened.path.vertices))
+try:
+    mutant.export(island, Path("stale-island.logos"))
+except ValueError as error:
+    print("old separator rejected:", error)
+```
+
+The failure is not a theorem about the island. It is the closure check finding
+the edge `start -> island` and noticing that `island` is outside the old set.
+The mutated graph needs a different answer, and the search supplies it.
+
+## When a step fails
+
+An omitted successor is the most common mistake. Suppose you keep
+`{start, left, right}` and forget that both branches reach `goal`. The closure
+obligation for `left -> goal` has a true membership premise and an outside
+successor. `export` raises before writing anything.
+
+```python {run continue}
+from logos.domains.graphs import Reachability
+
+bad = Reachability(
+    START, ISLAND, separator=frozenset({"start", "left", "right"})
+)
+try:
+    graph.export(bad, Path("not-closed.logos"))
+except ValueError as error:
+    print("closure failure:", error)
+```
+
+A malformed path fails for a different reason: `replay` names the first step or
+endpoint that disagrees with the claim. A stale file fails at `verify` because
+the target no longer matches. None of these failures proves the negation of the
+claim; each says that this evidence does not establish this claim.
+
+## What the certificate binds, and what it does not
+
+The certificate binds one finite graph, one ordered vertex list, one source, one
+target, one direction and one witness. It does not bind a drawing, a database or
+a program that generated the edge table. The separator argument is a statement
+about the finite model; it is not a statement that a real system cannot reach a
+state. The search is a Python BFS, not a proof search. Its result becomes
+trusted only after `export` verifies the portable bytes.
+
+## Exit exercise
+
+On this graph, which vertices are reachable from `a`?
+
+```text
+a -> b -> c -> b
+d
+```
+
+1. Write a path from `a` to `c`, and a closed separator for `d`.
+2. Explain why `c` cannot appear in a separator for `d` if `a` and `b` are in
+   it.
+3. Remove the edge `c -> b` and rank the four vertices so every remaining edge
+   increases. Which of your two answers changes?
+
+Fill in the declarations and check both witnesses. The solution builds the same
+graph and a fresh ordered variant.
+
+```python
+from logos.domains.graphs import DirectedGraph
+
+exercise = DirectedGraph(("a", "b", "c", "d"), [])
+# Add the edges, ask explain for c and d, and replay both answers.
+```
+
+## Instructor solution
+
+```python {run continue}
+from logos.domains.graphs import DirectedGraph
+
+exercise = DirectedGraph(
+    ("a", "b", "c", "d"),
+    [("a", "b"), ("b", "c"), ("c", "b")],
+)
+print("a to c:", " -> ".join(exercise.explain("a", "c").path.vertices))
+print("a to d separator:", sorted(exercise.explain("a", "d").separator))
+ranked = DirectedGraph(
+    ("a", "b", "c", "d"),
+    [("a", "b"), ("b", "c")],
+    order={"a": 0, "b": 1, "c": 2, "d": 0},
+)
+print("ranked edges increase:", ranked.order_increases())
+print("a to d still unreachable:", ranked.explain("a", "d").path is None)
+```
+
+The separator for `d` contains exactly the vertices reachable from `a`. Once
+`c` is reachable it must be in the set, and closure then keeps `b` there too.
+Deleting `c -> b` leaves the reachable set `{a, b, c}` and does not open a route
+to `d`; the ranks only show that this acyclic version has no cycle.
