@@ -51,3 +51,20 @@ def test_drop_offset_application(tmp_path, expected, exit_code):
     )
     dependencies = _required_declarations(_declarations(), ("Seq.dropNthAdvance",))
     _replay(tmp_path, dependencies, target, expected_exit=exit_code)
+
+
+@pytest.mark.parametrize("suffix_length", [7, 8])
+def test_singleton_concat_length_application(tmp_path, suffix_length):
+    head = _int_literal(-3)
+    suffix = _seq_literal([0] * suffix_length)
+    target = _theorem(
+        "Test.singletonConcatLengthApplication",
+        _eq(
+            _INT,
+            _app("Seq.len", _app("Seq.concat", _app("Seq.singleton", head), suffix)),
+            _int_literal(suffix_length + 1),
+        ),
+        _app("Seq.concatLengthLeftSingleton", head, suffix),
+    )
+    dependencies = _required_declarations(_declarations(), ("Seq.concatLengthLeftSingleton",))
+    _replay(tmp_path, dependencies, target)
