@@ -482,6 +482,14 @@ def _lex_chain_lt():
     The strict-only fragment: four triples instead of the thirteen a total
     order admits. The two-equal high case passes the low chain through; the
     two mixed cases read it to recover the free low component.
+
+    The hypothesis is sufficient, not necessary. A strict chain can be decided
+    entirely by the high parts while the lows are not a ``chainLt``: decimal
+    15 < 16 < 24 has radix-8 highs 1, 2, 3 and lows 7, 0, 0. A direct proof of
+    the universal row must quantify the low comparisons freely whenever a
+    strict high comparison decides the result, and use low transitivity only
+    when all high parts tie. Do not wire this helper into the legacy
+    ``lt_trans`` row as if its hypothesis were necessary.
     """
 
     def claim(p, q, r):
