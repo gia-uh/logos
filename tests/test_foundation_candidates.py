@@ -51,3 +51,38 @@ def test_savings_receipt_detects_source_or_evidence_changes(tmp_path):
     bad_proof.write_bytes(frozen.proof + b"\n")
     with pytest.raises(ValueError, match="proof digest differs"):
         _savings_input(source, bad_proof)
+
+
+def test_universal_path_target_is_exact_before_proof_elaboration():
+    from logos.foundation_v2.graphs_candidates import _path_membership_target
+
+    evidence = os.environ.get("LOGOS_GRAPH_CANDIDATE_EVIDENCE")
+    if evidence is None:
+        pytest.skip("set LOGOS_GRAPH_CANDIDATE_EVIDENCE to the frozen evidence root")
+    row = next(candidate for candidate in GRAPH_CANDIDATES
+               if candidate.filename == "path_membership_transport.logos")
+    directory = Path(evidence) / f"ordinary-candidate-{row.source_revision[:7]}"
+    assert _path_membership_target() == json.loads(row._read_input(directory))["target"]
+
+
+def test_universal_path_type_forms_in_native_environment(tmp_path):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    wire = pytest.importorskip("logos.foundation_v2.wire")
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+
+    from logos.foundation_v2.graphs_path import _elaborate_path_target
+    from logos.foundation_v2.receipts import _check_regenerated_claim
+
+    formula, declarations = _elaborate_path_target()
+    claim = wire.definition("graph.path_claim", wire.universe(0), formula)
+    # The kernel checks every declaration, even when the selected theorem
+    # doesn't use it. The selected identity asserts no graph theorem.
+    identity = wire.theorem(
+        "identity",
+        wire.pi(wire.universe(0), wire.pi(wire.var(0), wire.var(1))),
+        wire.lam(wire.universe(0), wire.lam(wire.var(0), wire.var(0))),
+    )
+    artifact = wire.encode([*declarations, claim, identity], identity["id"])
+    _check_regenerated_claim(artifact, artifact, checker=Path(checker), cwd=tmp_path)

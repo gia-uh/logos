@@ -40,7 +40,7 @@ def _elaborate_source_contract(theorem: ContractTheorem) -> tuple[str, _Obligati
     return source_ref, _elaborate_program_input(artifact, source_ref)
 
 
-def _elaborate_program_input(artifact: bytes, source_ref: str) -> _ObligationEvidence:
+def _source_language_translator():
     from . import arithmetic, arithmetic_order, sequence, wire
     from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm
 
@@ -127,16 +127,24 @@ def _elaborate_program_input(artifact: bytes, source_ref: str) -> _ObligationEvi
         proof_handlers={"core_law": law},
         bundle_handlers={"functions": bind_functions},
     )
-    output = json.loads(translator.translate(
-        json.loads(artifact), program_ref=source_ref,
-    ))
-    registry = (
-        arithmetic._arithmetic_declarations()
-        + arithmetic_order._order_declarations()
-        + sequence._sequence_declarations()
-    )
-    prelude = arithmetic._required_declarations(registry, roots)
-    declarations = [*prelude, *output["declarations"]]
+    def prelude(*additional_roots, additional_declarations=()):
+        registry = (
+            arithmetic._arithmetic_declarations()
+            + arithmetic_order._order_declarations()
+            + sequence._sequence_declarations()
+            + list(additional_declarations)
+        )
+        return arithmetic._required_declarations(registry, roots.union(additional_roots))
+
+    return translator, prelude
+
+
+def _elaborate_program_input(artifact: bytes, source_ref: str) -> _ObligationEvidence:
+    from . import wire
+
+    translator, prelude = _source_language_translator()
+    output = json.loads(translator.translate(json.loads(artifact), program_ref=source_ref))
+    declarations = [*prelude(), *output["declarations"]]
     selected = next(entry for entry in declarations if entry["id"] == output["target"])
     artifact = wire.encode(declarations, output["target"], program_ref=source_ref)
     return _ObligationEvidence(artifact, output["target"], selected["type"])

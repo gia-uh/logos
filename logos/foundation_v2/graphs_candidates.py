@@ -74,3 +74,52 @@ GRAPH_CANDIDATES = (
         "8791759c0015f18b525000a34174ab178a79b57fffba3fb25463d4ff06f15611",
     ),
 )
+
+
+def _path_membership_target() -> dict:
+    """Regenerate the exact target authored in the reviewed graph candidate."""
+    import json
+
+    import logos
+    from logos import Int, Seq, chain, forall, length, lit, nth
+    from logos.kernel import Refl
+    from logos.portable import artifact_bytes
+
+    # Statement from 0743fe8:logos/domains/graph_theory.py. Keep the signed
+    # endpoint, bounds, complete graph dimensions and edge-closure premise.
+    def vertex(order, u):
+        return (lit(0) <= u) & (u < order)
+
+    def edge(order, adjacency, u, v):
+        return nth(adjacency, u * order + v) == 1
+
+    def member(subset, u):
+        return nth(subset, u) == 1
+
+    @logos.theorem
+    def path_membership_transport(order: Int, adjacency: Seq, subset: Seq, path: Seq, end: Int):
+        vertices = forall(Int, lambda i: (lit(0) <= i) >> (
+            (i < length(path)) >> vertex(order, nth(path, i))))
+        edges = forall(Int, lambda i: (lit(0) <= i) >> (
+            (i + 1 < length(path)) >> edge(order, adjacency, nth(path, i), nth(path, i + 1))))
+        closed = forall(Int, Int, lambda u, v: chain(
+            vertex(order, u), vertex(order, v), edge(order, adjacency, u, v),
+            member(subset, u), member(subset, v)))
+        return chain(
+            length(adjacency) == order * order,
+            length(subset) == order,
+            lit(0) < length(path),
+            vertices,
+            edges,
+            closed,
+            member(subset, nth(path, 0)),
+            ~(end < 0),
+            end < length(path),
+            member(subset, nth(path, end)),
+        )
+
+    # Reuse only the syntax encoder. The dummy proof is never replayed.
+    encoding = artifact_bytes(
+        "path_membership_transport", path_membership_transport.statement, (), Refl(lit(0)),
+    )
+    return json.loads(encoding)["target"]
