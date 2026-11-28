@@ -624,6 +624,30 @@ def test_legacy_concat_left_singleton_length_checks_the_full_equation():
     assert "Seq.concatLengthLeftSingleton" not in {item["id"] for item in submitted["declarations"]}
 
 
+def test_legacy_whole_slice_preserves_the_archived_guards_and_bounds():
+    provider = pytest.importorskip("logos.foundation_v2.sequence_structural_laws")
+    if not any(item["id"] == "Seq.sliceLengthWhole"
+               for item in provider._sequence_structural_law_declarations()):
+        pytest.skip("requires the checked whole-slice law")
+    xs = node("symbol", id="xs")
+    zero = node("int", value="0")
+    size = node("len", seq=xs)
+    original = node("and", left=node("le", left=zero, right=zero),
+                    right=node("le", left=zero, right=size))
+    guards = node("and", left=original, right=node("le", left=size, right=size))
+    sliced = node("value", op="slice", args=[xs, zero, size])
+    length = node("eq", left=node("len", seq=sliced), right=node("sub", left=size, right=zero))
+    goal = node("implies", left=guards, right=length)
+    proof = node("core_law", id="seq_slice_len", args=[xs, zero, size])
+    declarations = [{"id": "xs", "name": "xs", "sort": "seq"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    with pytest.raises(LogosProofError, match="different logical constructors"):
+        verify_artifact(bundle(length, proof, declarations=declarations), strict=True)
+    proof["args"][1] = node("int", value="1")
+    with pytest.raises(LogosProofError, match="seq_slice_len|type mismatch"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
 def test_linear_reuses_a_premise_after_normalizing_the_closed_endpoint():
     pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
     index = node("bound", index=0)
