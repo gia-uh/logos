@@ -11,7 +11,7 @@ from .translate import Proof, TypedTerm, _spine
 
 
 class _ProgramLogic(Logic):
-    def eliminate(self, family, level, *arguments):
+    def _eliminate(self, family, level, *arguments):
         if family["id"].startswith("logic.And.") and len(arguments) == 5:
             a, b, motive, method, proof = arguments
             for index, conclusion in enumerate((a, b)):
@@ -19,6 +19,8 @@ class _ProgramLogic(Logic):
                         and method == w.lam(a, w.lam(w.lift(b), w.var(1 - index)))):
                     return w.app(self._projection(family, level, index), a, b, proof)
         return super().eliminate(family, level, *arguments)
+
+    eliminate = _eliminate
 
     def _projection(self, family, level, index):
         left, right = map(int, family["id"].split(".")[-2:])
