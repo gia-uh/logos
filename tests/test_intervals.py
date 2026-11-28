@@ -79,7 +79,7 @@ def test_the_exported_certificate_replays_offline(tmp_path):
         text=True,
     )
     assert checked.returncode == 0, checked.stderr
-    assert "Verified with 0 custom axioms" in checked.stdout
+    assert "Status      verified" in checked.stdout
     data = json.loads(subprocess.run(
         [CHECKER, "inspect", "--json", "--strict", target.name],
         cwd=tmp_path,
@@ -87,6 +87,7 @@ def test_the_exported_certificate_replays_offline(tmp_path):
         text=True,
         check=True,
     ).stdout)
+    assert data["protocol_version"] == 2
     assert data["status"] == "verified"
-    assert data["custom_axioms"] == []
-    assert any(step["rule"] == "linear" for step in data["steps"])
+    assert data["assumptions"] == []
+    assert data["target"] == "common_point_overlaps"

@@ -132,7 +132,7 @@ The certificate is self-contained. The Rust checker needs neither Python nor the
 logos check --strict euclid.logos
 ```
 
-The expected last line is `Verified with 0 custom axioms`. The statement printed above it is
+The expected first lines are `Status      verified` and `Target      "euclid"`. The statement is
 
 $$\forall n \in \mathbb{Z},\ \neg(n < 2) \rightarrow \exists q \in \mathbb{Z},\ \operatorname{prime}(q) \land n < q.$$
 
