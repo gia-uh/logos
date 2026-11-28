@@ -237,8 +237,9 @@ def test_forged_missing_mismatched_and_cyclic_callees_are_rejected(tmp_path):
     with pytest.raises(LogosContractError, match="differs from regenerated source|does not cover"):
         module.first_or_zero.verify(path)
 
-    # A program receipt has no call graph, so a cycle is not expressible. The
-    # equivalent association failures are a duplicated or reordered row.
+    # A receipt has no call graph, so these are association failures, not
+    # cycle rejection: rows must be unique and ordered callees first, root
+    # last. They are checked detached, without any live source.
     duplicate = json.loads(certificate.read_text(encoding="utf-8"))
     duplicate["programs"].append(callee)
     path = tmp_path / "duplicate.logos"
@@ -252,6 +253,58 @@ def test_forged_missing_mismatched_and_cyclic_callees_are_rejected(tmp_path):
     path.write_text(json.dumps(reordered), encoding="utf-8")
     with pytest.raises(LogosProofError, match="root is not the last program"):
         verify_artifact(path.read_bytes(), strict=True)
+
+    # A genuine source call cycle is refused while the source is constructed.
+    # The fragment only calls functions already declared with @logos.function,
+    # so neither mutual nor self recursion can be imported. Loops with a
+    # variant remain the supported recursion; test_loop_contract_* checks one.
+    cycle = (
+        "import logos\n"
+        "\n"
+        "@logos.function\n"
+        "def ping(x: int) -> int:\n"
+        "    return pong(x)\n"
+        "\n"
+        "@logos.function\n"
+        "def pong(x: int) -> int:\n"
+        "    return ping(x)\n"
+    )
+    with pytest.raises(LogosContractError) as caught:
+        write_module(tmp_path, cycle)
+    assert "'ping' calls 'pong', which is not declared" in str(caught.value)
+
+    recursive = (
+        "import logos\n"
+        "\n"
+        "@logos.function\n"
+        "def forever(x: int) -> int:\n"
+        "    return forever(x)\n"
+    )
+    with pytest.raises(LogosContractError) as caught:
+        write_module(tmp_path, recursive)
+    assert "'forever' calls 'forever', which is not declared" in str(caught.value)
+
+    # The old v1 program archive implied a call graph, where a cycle was
+    # expressible. Public ingestion refuses it on both paths: detached replay
+    # requires the explicit source function, and a source-bound replay refuses
+    # it because the archive does not match the frozen source rows.
+    legacy = {
+        "format": "logos-proof-v1",
+        "theory": "logos-core-v1",
+        "declarations": [],
+        "functions": [],
+        "programs": [{"id": "p0", "calls": ["p0"]}],
+        "custom_axioms": [],
+        "lemmas": [],
+        "annotations": {},
+        "target": {"tag": "false"},
+        "proof": {"tag": "program_ref", "id": "p0"},
+    }
+    archive = json.dumps(legacy).encode("utf-8")
+    with pytest.raises(LogosProofError, match="requires its explicit source function"):
+        verify_artifact(archive, strict=True)
+    with pytest.raises(LogosProofError, match="could not replay source-bound legacy program"):
+        verify_artifact(archive, source=module.first_or_zero)
 
 
 @requires_checker
