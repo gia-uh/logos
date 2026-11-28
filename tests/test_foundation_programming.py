@@ -337,3 +337,37 @@ def test_call_result_symbol_is_bound_without_a_postulate(tmp_path):
         "tag": "pi", "domain": {"tag": "global", "id": "Int"},
         "body": {"tag": "global", "id": "Int"},
     }
+
+
+def test_program_replay_rejects_redefined_global_with_same_type_and_valid_proof(tmp_path):
+    checker = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+    if checker is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed foundation checker")
+    wire = pytest.importorskip("logos.foundation_v2.wire")
+    arithmetic = pytest.importorskip("logos.foundation_v2.arithmetic")
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+
+    from book.examples.declarative_calls import first
+    from logos.foundation_v2.programs import _check_program
+    from logos.foundation_v2.programs_translation import _elaborate_program_obligation
+    from logos.foundation_v2.receipts import _check_regenerated_claim
+
+    plan, = _source_obligations(first)
+    candidates = {
+        (plan.source_ref, name): _elaborate_program_obligation(name, goal, plan.source_ref).artifact
+        for name, goal in plan.conditions.items()
+    }
+    options = {"checker": Path(checker), "cwd": tmp_path}
+    assert _check_program(first, candidates=candidates, **options)
+    key = (plan.source_ref, "main")
+    bundle = json.loads(candidates[key])
+    definition = next(entry for entry in bundle["declarations"] if entry["id"] == "Seq.nth")
+    definition["body"] = wire.lam(
+        wire.global_("Seq"), wire.lam(wire.global_("Int"), arithmetic._int_literal(0)),
+    )
+    candidate = wire.encode(bundle["declarations"], bundle["target"], program_ref=plan.source_ref)
+    check = _check_regenerated_claim(candidate, candidate, **options)
+    assert json.loads(check.judgment_json)["assumptions"] == []
+    candidates[key] = candidate
+    with pytest.raises(_ObligationReplayError, match="environment differs"):
+        _check_program(first, candidates=candidates, **options)

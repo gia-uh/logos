@@ -6,9 +6,10 @@ between those theorems and execution of the Python program is external.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import inspect
+import json
 from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, Mapping
@@ -20,7 +21,7 @@ from logos.programs import Program
 from logos.proofs import verification_conditions
 
 from .programs_safety import _execution_conditions
-from .receipts import _CheckedObligation, _ObligationEvidence, _check_obligation
+from .receipts import _CheckedObligation, _ObligationEvidence, _check_regenerated_claim
 
 
 @dataclass(frozen=True)
@@ -103,28 +104,40 @@ def _source_obligations(function: Callable | ProgramTheorem) -> tuple[_ProgramOb
 
 def _check_program(
     function: Callable | ProgramTheorem,
-    elaborate: Callable[[str, Expr, str], _ObligationEvidence],
+    elaborate: Callable[[str, Expr, str], _ObligationEvidence] | None = None,
     *,
     checker: Path,
     cwd: Path,
+    candidates: Mapping[tuple[str, str], bytes] | None = None,
 ) -> tuple[_ProgramReceipt, ...]:
     """Check all VCs for a source program and its transitive callees.
 
-    The shared elaborator takes a VC name, the closed source-language goal
-    and the external source reference. It supplies the expected core type
-    and a candidate proof for that type.
+    The frontend elaborates each regenerated goal in a fresh environment.
+    If a candidate is supplied, it must have the same target, declarations,
+    and association, with only the selected proof body open to replacement.
     """
+    if elaborate is None:
+        from .programs_translation import _elaborate_program_obligation
+
+        elaborate = _elaborate_program_obligation
     plans = _source_obligations(function)
+    if candidates is not None:
+        keys = {(plan.source_ref, name) for plan in plans for name in plan.conditions}
+        if set(candidates) != keys:
+            raise ValueError("candidate evidence does not cover exactly the regenerated programs and VCs")
+
+    def check(plan, name, goal):
+        expected = elaborate(name, goal, plan.source_ref)
+        supplied = expected.artifact if candidates is None else candidates[plan.source_ref, name]
+        checked = _check_regenerated_claim(expected.artifact, supplied, checker=checker, cwd=cwd)
+        if json.loads(checked.judgment_json)["unverified_program_ref"] != plan.source_ref:
+            raise ValueError(f"{name}: checker judgment differs from regenerated source binding")
+        return replace(checked, name=name)
+
     receipts = tuple(
         _ProgramReceipt(
             plan.source_ref,
-            tuple(
-                _check_obligation(
-                    name, elaborate(name, goal, plan.source_ref),
-                    checker=checker, cwd=cwd, source_ref=plan.source_ref,
-                )
-                for name, goal in plan.conditions.items()
-            ),
+            tuple(check(plan, name, goal) for name, goal in plan.conditions.items()),
         )
         for plan in plans
     )
