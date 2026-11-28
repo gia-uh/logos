@@ -22,7 +22,8 @@ def test_every_lemma_checks_with_zero_custom_axioms():
     for theorem in intervals.check_all():
         assert theorem.certified
         reading = theorem.inspect()
-        assert "Uses zero custom axioms." in reading
+        assert reading.startswith("# Checked foundation proof\n")
+        assert "## Reachable postulates\n\nNone." in reading
 
 
 def test_the_interval_tactic_closes_an_overlap_from_a_common_point():

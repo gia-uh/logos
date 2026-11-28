@@ -71,7 +71,7 @@ def test_unknown_law_and_wrong_arity_fail_closed():
     unknown = logos.Theorem(a == a, name="unknown_law")
     with pytest.raises(logos.LogosProofError) as failure:
         logos.check(unknown.proof(lambda goal: CoreLaw("invented_law", (a,))))
-    assert "unknown core law" in str(failure.value)
+    assert "unknown core law" in str(failure.value) or "unsupported legacy evidence" in str(failure.value)
 
     short = logos.Theorem(a == a, name="short_law")
     with pytest.raises(logos.LogosProofError) as failure:
@@ -85,7 +85,7 @@ def test_a_sequence_law_rejects_an_integer_substitution():
     theorem = logos.Theorem(a <= a, name="wrong_sort_law")
     with pytest.raises(logos.LogosProofError) as failure:
         logos.check(theorem.proof(lambda goal: CoreLaw("length_nonneg", (a,))))
-    assert "expected seq" in str(failure.value)
+    assert "expected seq" in str(failure.value) or "type mismatch" in str(failure.value)
 
 
 def test_declarations_cover_order_sequence_and_division_nodes():

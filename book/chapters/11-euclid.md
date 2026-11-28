@@ -136,7 +136,7 @@ The expected last line is `Verified with 0 custom axioms`. The statement printed
 
 $$\forall n \in \mathbb{Z},\ \neg(n < 2) \rightarrow \exists q \in \mathbb{Z},\ \operatorname{prime}(q) \land n < q.$$
 
-The theory is `logos-core-v1`. The certificate carries the statements and proofs of every lemma the theorem cites, directly or through another lemma, so a reader can audit each dependency. The book's tests run these commands from the installed wheel and compare the result.
+The certificate is a `logos-proof-v2` artifact under the `logos-foundation-v1` checker. It carries the statements and proofs of every lemma the theorem cites, directly or through another lemma, so a reader can audit each dependency. The book's tests run these commands from the installed wheel and compare the result.
 
 ## When a step fails
 

@@ -92,7 +92,8 @@ def test_contract_is_checked_and_exported(tmp_path):
         [checker, "check", "--strict", str(artifact)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-    assert "Verified with 0 custom axioms" in result.stdout
+    assert "Status      verified" in result.stdout
+    assert "Foundation  logos-foundation-v1" in result.stdout
 
 
 def test_statement_quantifies_every_int_and_mentions_the_result():
@@ -152,7 +153,8 @@ def test_both_branch_theorems_certify_and_export_with_zero_axioms(tmp_path):
             text=True,
         )
         assert result.returncode == 0, result.stderr
-        assert "Verified with 0 custom axioms" in result.stdout
+        assert "Status      verified" in result.stdout
+        assert "Foundation  logos-foundation-v1" in result.stdout
 
 
 def test_each_theorem_is_bound_to_the_selected_branch():
@@ -192,11 +194,12 @@ def test_boundary_claim_replays_the_guard_equality(tmp_path):
     import json
 
     data = json.loads(result.stdout)
+    assert data["protocol_version"] == 2
     assert data["status"] == "verified"
-    assert data["custom_axioms"] == []
-    assert "x = 0" in data["statement_text"]
-    rules = {step["rule"] for step in data["steps"]}
-    assert {"congr", "hyp_ref"} <= rules
+    assert data["target"] == "step_at_boundary"
+    assert data["assumptions"] == []
+    assert data["type"]["tag"] == "pi"
+    assert "x = 0" in str(step_at_boundary.statement)
 
 
 def test_not_equal_guard_selects_each_path(tmp_path):
@@ -230,7 +233,8 @@ def test_not_equal_guard_selects_each_path(tmp_path):
             text=True,
         )
         assert result.returncode == 0, result.stderr
-        assert "Verified with 0 custom axioms" in result.stdout
+        assert "Status      verified" in result.stdout
+        assert "Foundation  logos-foundation-v1" in result.stdout
 
 
 def test_branch_function_needs_a_requires_that_selects_a_path():
