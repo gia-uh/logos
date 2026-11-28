@@ -615,8 +615,15 @@ pub fn verify(bytes: &[u8]) -> Result<Verified, String> {
         }
         checker.functions.insert(function.id.as_str(), function);
     }
+    let mut implemented = std::collections::HashSet::new();
     for program in &bundle.programs {
         register(&program.id, "program")?;
+        if !implemented.insert(program.function.as_str()) {
+            return Err(format!(
+                "function {:?} has multiple executable bodies",
+                program.function
+            ));
+        }
         checker.programs.insert(program.id.as_str(), program);
     }
     if bundle.programs.len() > MAX_PROGRAMS {
@@ -858,7 +865,7 @@ impl<'a> Checker<'a> {
             .functions
             .get(program.function.as_str())
             .ok_or_else(|| format!("{path}: program {} names an unknown function", program.id))?;
-        if function.body.is_some() {
+        if function.body.is_some() || function.recursor.is_some() {
             return Err(format!(
                 "{path}: program function {:?} must be opaque",
                 program.function
@@ -905,8 +912,9 @@ impl<'a> Checker<'a> {
         ) -> Result<(), String> {
             for statement in statements {
                 match statement {
-                    Statement::Assign { value, .. } => {
-                        checker.sort(value, &[])?.expect(Sort::Int)?;
+                    Statement::Assign { name, value } => {
+                        let sort = checker.sort(&Proposition::Symbol { id: name.clone() }, &[])?;
+                        checker.sort(value, &[])?.expect(sort)?;
                     }
                     Statement::If {
                         condition,
@@ -988,7 +996,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut premises = Vec::new();
-        for (id, raw) in program::conditions(program, &callees)? {
+        for (id, raw) in program::conditions(program, &callees, &sorts)? {
             let goal = program::close(raw, &variables, &sorts);
             let proof = proofs
                 .remove(id.as_str())

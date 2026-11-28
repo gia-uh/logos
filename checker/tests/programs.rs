@@ -107,3 +107,23 @@ fn requires_a_guard_for_runtime_division() {
         "{error}"
     );
 }
+
+#[test]
+fn rejects_a_program_that_can_fall_through() {
+    let mut bundle: Value =
+        serde_json::from_slice(&program_bundle(add(symbol("p1"), int("0")))).unwrap();
+    bundle["programs"][0]["body"] = json!([]);
+    let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
+    assert!(error.contains("return a value on every path"), "{error}");
+}
+
+#[test]
+fn rejects_two_executable_bodies_for_one_logical_function() {
+    let mut bundle: Value =
+        serde_json::from_slice(&program_bundle(add(symbol("p1"), int("0")))).unwrap();
+    let mut second = bundle["programs"][0].clone();
+    second["id"] = json!("g2");
+    bundle["programs"].as_array_mut().unwrap().push(second);
+    let error = verify(&serde_json::to_vec(&bundle).unwrap()).err().unwrap();
+    assert!(error.contains("multiple executable bodies"), "{error}");
+}

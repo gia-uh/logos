@@ -96,6 +96,7 @@ class Program:
     obligations: dict[str, Any] = field(default_factory=dict)
     requires_clauses: tuple[NamedClause, ...] = ()
     ensures_clauses: tuple[NamedClause, ...] = ()
+    loop_frames: bool = False
 
     @property
     def variables(self) -> tuple[ProgramVariable, ...]:

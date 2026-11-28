@@ -628,3 +628,16 @@ inventory. Adding a law ID is additive inside `logos-proof-v1`: an older file
 does not mention the new ID and still replays with the same digest. Changing a
 law's statement or the meaning of an expression tag requires a new theory or
 format ID.
+
+### Compositional loop frames
+
+A program with `loop_frames: true` may contain nested loops. The checker
+lists loops in source order and requires one fresh integer ghost for each
+loop's variant. The assertion at each loop head is checked for preservation,
+non-negative variant and strict decrease on any continuing iteration.
+
+For a loop followed by a continuation, the entry must satisfy the invariant.
+The continuation must hold for every exit state satisfying the invariant and
+false guard. The checker quantifies exactly the variables assigned transitively
+by the loop body. All other runtime variables retain their values from entry.
+Index and division safety are checked separately on paths through the program.

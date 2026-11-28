@@ -331,6 +331,7 @@ def artifact_bytes(
         programs.append({
             "id": id_,
             "function": function,
+            **({"loop_frames": True} if program.loop_frames else {}),
             "params": [symbol_ids[id(item.var)] for item in program.params],
             "locals": [symbol_ids[id(item.var)] for item in program.locals],
             "ghosts": [symbol_ids[id(item.var)] for item in program.ghosts],

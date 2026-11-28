@@ -57,6 +57,7 @@ class _Generator:
         self.loops = 0
         self.reads = 0
         self.returned = False
+        self.frames = 0
 
     def wp(self, statements, q):
         for statement in reversed(statements):
@@ -72,6 +73,9 @@ class _Generator:
                     Implies(Not(statement.condition), self.wp(statement.else_body, q)),
                 )
             elif isinstance(statement, While):
+                if self.program.loop_frames:
+                    q = And(statement.invariant, self._framed_exit(statement, q))
+                    continue
                 index = self.loops
                 self.loops += 1
                 invariant = statement.invariant
@@ -121,6 +125,42 @@ class _Generator:
             else:
                 raise ProofSearchError(f"unsupported statement {type(statement).__name__}")
         return q
+
+    def _framed_exit(self, loop, continuation):
+        exit_condition = Implies(And(loop.invariant, Not(loop.condition)), continuation)
+        assigned = _assigned_names(loop.body)
+        self.frames += 1
+        frame = {
+            id(variable.var): Var(f"_logos_exit_{self.frames}_{variable.name}", variable.sort)
+            for variable in (*self.program.params, *self.program.locals)
+            if variable.name in assigned
+        }
+        exit_condition = _subst(exit_condition, frame)
+        for variable in reversed(tuple(frame.values())):
+            exit_condition = ForallNode(variable, exit_condition)
+        return exit_condition
+
+    def framed_loops(self, statements):
+        for statement in statements:
+            if isinstance(statement, If):
+                self.framed_loops(statement.then_body)
+                self.framed_loops(statement.else_body)
+            elif isinstance(statement, While):
+                index = self.loops
+                self.loops += 1
+                if index >= len(self.program.ghosts):
+                    raise ProofSearchError("each framed loop needs a fresh variant ghost")
+                old = self.program.ghosts[index].var
+                invariant, condition, variant = statement.invariant, statement.condition, statement.variant
+                head = And(invariant, condition)
+                prefix = f"loop{index}"
+                self.obligations[f"{prefix}.preserve"] = Implies(head, self.wp(statement.body, invariant))
+                self.obligations[f"{prefix}.variant_nonnegative"] = Implies(invariant, Le(Lit(0), variant))
+                self.obligations[f"{prefix}.variant_decreases"] = Implies(
+                    Eq(old, variant),
+                    Implies(head, self.wp(statement.body, Or(Not(condition), Lt(variant, old)))),
+                )
+                self.framed_loops(statement.body)
 
     def _variable(self, name: str) -> Var:
         for item in (*self.program.params, *self.program.locals):
@@ -209,11 +249,28 @@ def _evaluation_guards(expr: Expr):
                     yield from _evaluation_guards(item)
 
 
+def _assigned_names(statements):
+    names = set()
+    for statement in statements:
+        if isinstance(statement, Assign):
+            names.add(statement.name)
+        elif isinstance(statement, Call):
+            names.add(statement.target)
+        elif isinstance(statement, If):
+            names.update(_assigned_names(statement.then_body))
+            names.update(_assigned_names(statement.else_body))
+        elif isinstance(statement, While):
+            names.update(_assigned_names(statement.body))
+    return names
+
+
 def verification_conditions(program: Program) -> dict[str, Expr]:
     generator = _Generator(program)
     main = Implies(program.requires, generator.wp(program.body, program.ensures))
     if not generator.returned:
         raise ProofSearchError("program has no return statement")
+    if program.loop_frames:
+        generator.framed_loops(program.body)
     generator.reads_in(program.body, program.requires, {})
     generator.obligations["main"] = main
     return {name: _close(program, goal) for name, goal in generator.obligations.items()}
