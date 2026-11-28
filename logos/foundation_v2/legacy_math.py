@@ -275,6 +275,7 @@ def _linear(translator, node, scope):
     coefficients = node["terms"]
     if not coefficients:
         return _ground_order(translator, goal, scope)
+    signs = []
     for term in coefficients:
         coefficient = term["coefficient"]
         if len(coefficient) > 2000:
@@ -282,10 +283,18 @@ def _linear(translator, node, scope):
         if not re.fullmatch(r"[+-]?[0-9]+(?:/[+-]?[0-9]+)?", coefficient):
             raise TranslationError("invalid legacy linear coefficient")
         numerator, _, denominator = coefficient.partition("/")
-        if int(numerator) == 0 or int(numerator) != int(denominator or "1"):
+        n, d = int(numerator), int(denominator or "1")
+        if not n or abs(n) != abs(d):
             raise TranslationError("no checked native linear combination for this coefficient")
+        signs.append(1 if n == d else -1)
     premises = [translator.proof({"tag": "hyp_ref", "binder": term["binder"]}, scope)
                 for term in coefficients]
+    if goal["tag"] == "le" and len(premises) == 1:
+        head, _ = _spine(premises[0].type)
+        if head == w.global_("logic.Eq.0"):
+            return _linear_equality(translator, goal, scope, premises[0], signs[0])
+    if -1 in signs:
+        raise TranslationError("negative linear coefficients require checked equality evidence")
     if goal["tag"] == "false":
         return _order_contradiction(translator, premises, scope)
     if goal["tag"] not in {"le", "lt"}:
@@ -296,15 +305,29 @@ def _linear(translator, node, scope):
     proof, = premises
     if proof.type == claim:
         return proof
+    normal_claim = _normalize_linear_constants(goal, claim)
+    if proof.type == normal_claim:
+        return Proof(proof.term, claim, level)
     head, arguments = _spine(translator._unfold_function_type(proof.type))
     if (goal["tag"] == "le" and head == w.global_("Int.lt")
             and arguments == _spine(claim)[1]):
         return Proof(w.app(require(translator, "lt_to_le"), *arguments, proof.term), claim, level)
+    left, right = goal["left"], goal["right"]
+    successor = {"tag": "add", "left": left, "right": {"tag": "int", "value": "1"}}
     if goal["tag"] == "lt":
-        left, right = goal["left"], goal["right"]
-        successor = {"tag": "add", "left": left, "right": {"tag": "int", "value": "1"}}
         return _linear_step(translator, goal, scope, coefficients[0]["binder"],
                             {**goal, "left": successor}, "path_predecessor_lt", left, right)
+    le = w.global_("Int.le")
+    if head == le and len(arguments) == 2 and translator.declarations["Int.le"]["kind"] == "inductive":
+        _, (a, b) = _spine(claim)
+        after, upper = arguments
+        addition, addends = _spine(after)
+        if (upper == b and addition == w.global_("Int.add") and len(addends) == 2
+                and addends[0] == a and _wire_integer(addends[1]) == 1):
+            successor_proof = w.app(require(translator, "Int.lt.next"), a)
+            strict = w.app(require(translator, "lt_le_trans"), a, after, b, successor_proof, proof.term)
+            body = w.app(require(translator, "Int.le.strict"), a, b, strict)
+            return Proof(body, claim, level)
     if goal["tag"] == "le" and _is_zero(goal["left"]) and goal["right"]["tag"] == "add":
         successor = goal["right"]
         one = successor["right"]
@@ -313,6 +336,144 @@ def _linear(translator, node, scope):
             return _linear_step(translator, goal, scope, coefficients[0]["binder"],
                                 {**goal, "right": arg}, "zero_le_add_one", arg)
     raise TranslationError("no checked native linear combination for this judgment")
+
+
+def _linear_equality(translator, goal, scope, proof, sign):
+    left, right = translator._eq_parts(proof)
+    integer, _ = translator.sort("int", scope)
+    if left.type != integer:
+        raise TranslationError("linear equality requires integer operands")
+    le = require(translator, "Int.le")
+    claim, level = translator.formula(goal, scope)
+    normalized = _normalize_linear_constants(goal, claim)
+    _, (a, b) = _spine(normalized)
+    same, other = (a, b) if sign == 1 else (b, a)
+    varying = _linear_shift_context(same, other, left.term, right)
+    if varying is None:
+        return _linear_equality_slack(translator, proof, left, right, sign, normalized, claim)
+    reflexive = w.app(require(translator, "le_refl"), same)
+    anchor = w.lift(same)
+    predicate = w.app(le, anchor, varying) if sign == 1 else w.app(le, varying, anchor)
+    body = translator.logic.transport(integer, 0, left.term, right, proof.term, predicate,
+                                      reflexive, level)
+    return Proof(body, claim, level)
+
+
+def _linear_shift_context(left, right, source, replacement):
+    if left == source and right == replacement:
+        return w.var(0)
+    operator, left_args = _spine(left)
+    other_operator, right_args = _spine(right)
+    if operator != other_operator or len(left_args) != 2 or len(right_args) != 2:
+        return None
+    a, b = left_args
+    x, y = right_args
+    if b == y and operator in (w.global_("Int.add"), w.global_("Int.sub")):
+        varying = _linear_shift_context(a, x, source, replacement)
+        return None if varying is None else w.app(operator, varying, w.lift(b))
+    if a == x and operator == w.global_("Int.add"):
+        varying = _linear_shift_context(b, y, source, replacement)
+        return None if varying is None else w.app(operator, w.lift(a), varying)
+    return None
+
+
+def _wire_integer(term):
+    head, args = _spine(term)
+    sign = head.get("id")
+    if sign not in {"Int.nonneg", "Int.negSucc"} or len(args) != 1:
+        return None
+    head, args = _spine(args[0])
+    if head == w.global_("Magnitude.zero"):
+        magnitude = 0
+    elif head == w.global_("Magnitude.positive") and len(args) == 1:
+        digits = []
+        term = args[0]
+        head, args = _spine(term)
+        while head == w.global_("Positive.more") and len(args) == 2:
+            digit = args[0].get("id", "").removeprefix("Digit.")
+            if len(digit) != 1 or digit not in "01234567":
+                return None
+            digits.append(int(digit))
+            head, args = _spine(args[1])
+        digit = head.get("id", "").removeprefix("Positive.last")
+        if args or len(digit) != 1 or digit not in "1234567":
+            return None
+        magnitude = int(digit)
+        for digit in reversed(digits):
+            magnitude = magnitude * 8 + digit
+    else:
+        return None
+    return magnitude if sign == "Int.nonneg" else -magnitude - 1
+
+
+def _literal_order_proof(translator, left, right, strict):
+    a, b = _wire_integer(left), _wire_integer(right)
+    if a is None or b is None or not (a < b or (not strict and a == b)):
+        return None
+    domain = "Int.lt" if strict else "Int.le"
+    if translator.declarations[domain]["kind"] == "definition":
+        return require(translator, "Order.tt")
+    if a == b:
+        return w.app(require(translator, "Int.le.refl"), left)
+    if b == a + 1:
+        step = w.app(require(translator, "Int.lt.next"), left)
+        return step if strict else w.app(require(translator, "Int.le.strict"), left, right, step)
+    return None
+
+
+def _linear_equality_slack(translator, proof, left, right, sign, normalized, claim):
+    _, (goal_left, goal_right) = _spine(normalized)
+    a, b = (left.term, right) if sign == 1 else (right, left.term)
+    if goal_left == a:
+        start, stop, fixed, varying_left = b, a, goal_right, True
+    elif goal_right == b:
+        start, stop, fixed, varying_left = a, b, goal_left, False
+    else:
+        raise TranslationError("linear equality operands do not match the ordered conclusion")
+    le = w.global_("Int.le")
+    bounds = (start, fixed) if varying_left else (fixed, start)
+    base = _literal_order_proof(translator, *bounds, False)
+    if base is None:
+        raise TranslationError("linear equality operands do not match the ordered conclusion")
+    evidence = proof.term
+    if start != left.term:
+        value = TypedTerm(w.var(0), w.lift(left.type), 0)
+        reverse = translator._equality(value, w.lift(left.term))
+        evidence = translator.logic.transport(left.type, 0, left.term, right, evidence,
+                                              reverse, translator._refl(left), 0)
+    predicate = w.app(le, w.var(0), w.lift(fixed)) if varying_left else w.app(le, w.lift(fixed), w.var(0))
+    body = translator.logic.transport(left.type, 0, start, stop, evidence, predicate, base, 0)
+    return Proof(body, claim, 0)
+
+
+def _affine_constant(node):
+    tag = node["tag"]
+    if tag == "int":
+        return _decimal(node["value"])
+    if tag == "neg":
+        value = _affine_constant(node["operand"])
+        return None if value is None else -value
+    if tag not in {"add", "sub", "mul"}:
+        return None
+    left, right = node["left"], node["right"]
+    if tag == "mul" and left["tag"] != "int" and right["tag"] != "int":
+        return None
+    a, b = _affine_constant(left), _affine_constant(right)
+    if a is None or b is None:
+        return None
+    value = a + b if tag == "add" else a - b if tag == "sub" else a * b
+    return value if value.bit_length() <= 65_536 else None
+
+
+def _normalize_linear_constants(goal, claim):
+    from .arithmetic import _int_literal
+
+    head, arguments = _spine(claim)
+    normalized = []
+    for node, original in zip((goal["left"], goal["right"]), arguments, strict=True):
+        value = _affine_constant(node)
+        normalized.append(original if value is None else _int_literal(value))
+    return w.app(head, *normalized)
 
 
 def _ground_order(translator, goal, scope):
@@ -329,7 +490,10 @@ def _ground_order(translator, goal, scope):
     a, b = _decimal(left["value"]), _decimal(right["value"])
     if not (a < b or (tag == "le" and a == b)):
         raise TranslationError("linear literal comparison is false")
-    return Proof(require(translator, "Order.tt"), claim, level)
+    term = _literal_order_proof(translator, *_spine(claim)[1], tag == "lt")
+    if term is None:
+        raise TranslationError("no checked native linear combination without premises")
+    return Proof(term, claim, level)
 
 
 def _comparison(translator, term):

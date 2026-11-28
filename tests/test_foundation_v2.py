@@ -622,3 +622,61 @@ def test_legacy_concat_left_singleton_length_checks_the_full_equation():
     receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
     submitted = json.loads(receipt.artifact)
     assert "Seq.concatLengthLeftSingleton" not in {item["id"] for item in submitted["declarations"]}
+
+
+def test_linear_reuses_a_premise_after_normalizing_the_closed_endpoint():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    index = node("bound", index=0)
+    zero, one = (node("int", value=value) for value in ("0", "1"))
+    premise = node("lt", left=index, right=one)
+    bound = node("add", left=zero, right=one)
+    conclusion = node("lt", left=index, right=bound)
+    goal = node("forall", sort="int", name="i", body=node("implies", left=premise, right=conclusion))
+    linear = node("linear", conclusion=conclusion, terms=[{"binder": "upper", "coefficient": "1"}])
+    proof = node("forall_intro", sort="int", name="i", body=node(
+        "implies_intro", binder="upper", premise=premise, body=linear,
+    ))
+    verify_artifact(bundle(goal, proof), strict=True)
+    bound["right"] = zero
+    with pytest.raises(LogosProofError, match="linear combination"):
+        verify_artifact(bundle(goal, proof), strict=True)
+
+
+@pytest.mark.parametrize("coefficient", ["1", "-1"])
+@pytest.mark.parametrize("shift", [False, True])
+def test_linear_transports_order_from_signed_equality(coefficient, shift):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    a, b = (node("symbol", id=name) for name in ("a", "b"))
+    x, y = (a, b) if coefficient == "1" else (b, a)
+    eq = node("eq", left=a, right=b)
+    if shift:
+        one = node("int", value="1")
+        x, y = (node("add", left=operand, right=one) for operand in (x, y))
+    order = node("le", left=x, right=y)
+    goal = node("implies", left=eq, right=order)
+    terms = [{"binder": "e", "coefficient": coefficient}]
+    proof = node("implies_intro", binder="e", premise=eq, body=node(
+        "linear", conclusion=order, terms=terms,
+    ))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b")]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    terms[0]["coefficient"] = "-1" if coefficient == "1" else "1"
+    with pytest.raises(LogosProofError, match="equality operands do not match"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+
+
+def test_linear_equality_uses_a_checked_nonnegative_constant_slack():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    x = node("symbol", id="x")
+    zero, one = (node("int", value=value) for value in ("0", "1"))
+    eq = node("eq", left=x, right=zero)
+    order = node("le", left=x, right=one)
+    goal = node("implies", left=eq, right=order)
+    proof = node("implies_intro", binder="e", premise=eq, body=node(
+        "linear", conclusion=order, terms=[{"binder": "e", "coefficient": "1"}],
+    ))
+    declarations = [{"id": "x", "name": "x", "sort": "int"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    order["right"] = node("int", value="-1")
+    with pytest.raises(LogosProofError, match="equality operands do not match"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
