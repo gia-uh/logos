@@ -238,3 +238,22 @@ def test_public_program_receipt_replays_through_generic_entry_points(tmp_path):
     assert b"live source was not revalidated" in result.stdout
     result = subprocess.run([*cli, "inspect", str(path)], capture_output=True, check=True)
     assert b"Each theorem was checked by the native foundation checker" in result.stdout
+
+
+def test_legacy_functions_bind_captures_and_reject_forward_calls():
+    symbol = node("symbol", id="P")
+    value = node("bound", index=0)
+    opaque = {"id": "opaque", "name": "opaque", "params": ["prop"], "result": "prop"}
+    opaque_call = node("app", id="opaque", args=[symbol])
+    transparent = {"id": "choose", "name": "choose", "params": ["prop"], "result": "prop",
+                   "body": opaque_call}
+    chosen = node("app", id="choose", args=[value])
+    claim = node("eq", left=chosen, right=opaque_call)
+    goal = node("forall", name="Q", sort="prop", body=claim)
+    proof = node("forall_intro", name="Q", sort="prop", body=node("refl", term=opaque_call))
+    declarations = [{"id": "P", "name": "P", "sort": "prop"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations,
+                           functions=[opaque, transparent]), strict=True)
+    with pytest.raises(LogosProofError, match="forward legacy function"):
+        verify_artifact(bundle(goal, proof, declarations=declarations,
+                               functions=[transparent, opaque]), strict=True)

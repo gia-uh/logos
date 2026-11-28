@@ -4,6 +4,7 @@ import json
 import re
 
 from . import wire as w
+from .legacy_functions import _bind_functions, _call
 from .translate import LegacyTranslator, Proof, TranslationError, TypedTerm
 
 
@@ -179,14 +180,16 @@ def _linear(translator, node, scope):
     raise TranslationError("no checked native linear combination for this judgment")
 
 
-def _legacy_translator(*, term_handlers=None, proof_handlers=None, **options):
+def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handlers=None, **options):
     """Build a translator with the checked arithmetic and sequence handlers."""
     return LegacyTranslator(
         sort_handlers={"int": _sort, "seq": _sort},
-        term_handlers={"int": _literal, "value": _sequence, **dict.fromkeys(_OPERATIONS, _operation),
+        term_handlers={"int": _literal, "value": _sequence, "app": _call,
+                       **dict.fromkeys(_OPERATIONS, _operation),
                        **(term_handlers or {})},
         proof_handlers={"core_law": _law, "induction": _signed_induction, "linear": _linear,
                         **(proof_handlers or {})},
+        bundle_handlers={"functions": _bind_functions, **(bundle_handlers or {})},
         abstract_globals=("Int.lt",),
         **options,
     )
