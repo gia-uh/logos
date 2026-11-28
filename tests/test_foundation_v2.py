@@ -421,3 +421,25 @@ def test_legacy_recursor_provider_checks_definition_and_base_evidence():
     verify_artifact(import_artifact(raw, translator=translator), strict=True)
     with pytest.raises(LogosProofError, match="no checked native recursor"):
         verify_artifact(raw, strict=True)
+
+
+def test_order_substitution_checks_valid_and_invalid_evidence_for_same_target():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    a, b = (node("symbol", id=name) for name in ("a", "b"))
+    i = node("bound", index=0)
+    less = node("lt", left=a, right=b)
+    equal = node("eq", left=a, right=b)
+    goal = node("implies", left=less, right=node("not", operand=equal))
+    transport = node("eq_subst", equality=node("hyp_ref", binder="equal"),
+                     context=node("lt", left=i, right=b), proof=node("hyp_ref", binder="less"))
+    contradiction = node("not_elim", negation=node("core_law", id="lt_irrefl", args=[b]),
+                         premise=transport)
+    proof = node("implies_intro", binder="less", premise=less, body=node("not_intro", proof=node(
+        "implies_intro", binder="equal", premise=equal, body=contradiction,
+    )))
+    declarations = [{"id": name, "name": name, "sort": "int"} for name in ("a", "b")]
+    receipt = verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    assert json.loads(receipt.artifact)["format"] == wire.FORMAT
+    transport["proof"] = node("hyp_ref", binder="equal")
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
