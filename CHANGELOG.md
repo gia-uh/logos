@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Checker
+
+- Reconstruct a program contract as `requires → (result = call → ensures)`
+  even when the postcondition is trivially true. The previous branch replaced
+  the implication with the bare equality and claimed every result equals the
+  call.
+
 ### Proof compilation
 
 - Persist one compiled Python proof term per eligible authored lemma in the
