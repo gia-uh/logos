@@ -93,3 +93,16 @@ def test_weighted_fold_slice_is_derived_by_induction(tmp_path):
     logos.export_proof(theorem, path)
     checked = subprocess.run(["logos", "check", "--strict", path], check=True, capture_output=True, text=True)
     assert "Verified with 0 custom axioms" in checked.stdout
+
+
+@pytest.mark.skipif(shutil.which("logos") is None, reason="install the Rust checker")
+@pytest.mark.parametrize(("factor", "from_left"), [(1, True), (2, False)])
+def test_sorted_boundary_derives_cross_rank(tmp_path, factor, from_left):
+    from logos._sorted_cut import _sorted_cut
+
+    _, theorem = _sorted_cut(factor=factor, from_left=from_left)
+    theorem.check()
+    path = tmp_path / "sorted-cut.logos"
+    logos.export_proof(theorem, path)
+    checked = subprocess.run(["logos", "check", "--strict", path], check=True, capture_output=True, text=True)
+    assert "Verified with 0 custom axioms" in checked.stdout
