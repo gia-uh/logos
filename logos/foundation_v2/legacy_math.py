@@ -1,5 +1,6 @@
 """Translate legacy arithmetic and sequence evidence through the checked prelude."""
 from functools import cache
+from importlib import import_module
 import json
 import re
 
@@ -26,13 +27,46 @@ def _registry():
     from .arithmetic_order import _logic_order_declarations, _order_declarations
     from .arithmetic_order_dual import _zero_order_declarations
     from .arithmetic_induction import _signed_induction_declarations
+    from . import sequence
     from .sequence import _sequence_declarations, _sequence_equality_declarations
 
-    return (
+    declarations = (
         _arithmetic_declarations() + _order_declarations() + _sequence_declarations()
         + _logic_order_declarations() + _equality_declarations() + _sequence_equality_declarations()
         + _zero_order_declarations() + _signed_induction_declarations()
     )
+    singleton_concat = getattr(sequence, "_sequence_singleton_concat_length_declarations", None)
+    if singleton_concat is not None:
+        declarations += singleton_concat()
+
+
+    try:
+        from .program_recursion import _recursion_declarations
+    except ModuleNotFoundError as error:
+        if error.name != f"{__package__}.program_recursion":
+            raise
+        return declarations
+    return declarations + _recursion_declarations()
+
+
+def _import_program_recursion():
+    module = f"{__package__}.program_recursion_translation"
+    try:
+        return import_module(module)
+    except ModuleNotFoundError as error:
+        if error.name != module:
+            raise
+        raise TranslationError("no checked native recursor provider") from error
+
+
+def _bind_program_recursor(translator, entry, scope, parameters, result):
+    provider = _import_program_recursion()
+    return provider._bind_recursor(translator, entry, scope, parameters, result)
+
+
+def _recursor_equation(translator, node, scope):
+    provider = _import_program_recursion()
+    return provider._equation(translator, node, scope)
 
 
 def _logic_references(value):
@@ -151,6 +185,8 @@ def _law(translator, node, scope):
     name = node["id"]
     if name in {"seq_empty_len", "seq_singleton_len", "seq_singleton_at"}:
         return _sequence_equality(translator, node, scope)
+    if name == "seq_concat_len":
+        return _singleton_concat_length(translator, node, scope)
     syntax, formals = _law_schema(name)
     arguments = [translator.term(argument, scope).term for argument in node["args"]]
     if len(arguments) != len(formals):
@@ -183,6 +219,22 @@ def _sequence_equality(translator, node, scope):
     if args:
         claim = w.instantiate(claim["body"], args[0])
     return Proof(w.app(head, *args), claim, 0)
+
+
+def _singleton_concat_length(translator, node, scope):
+    args = node["args"]
+    if len(args) != 2:
+        raise TranslationError("wrong argument count for legacy seq_concat_len")
+    left, right = args
+    if right["tag"] != "value" or right["op"] != "singleton" or len(right["args"]) != 1:
+        raise TranslationError("no checked native concat length law for this right sequence")
+    sequence = translator.term(left, scope).term
+    element = translator.term(right["args"][0], scope).term
+    name = "Seq.concatLengthRightSingleton"
+    head = require(translator, name)
+    claim = w.instantiate(translator.declarations[name]["type"]["body"], sequence)
+    claim = w.instantiate(claim["body"], element)
+    return Proof(w.app(head, sequence, element), claim, 0)
 
 
 def _is_zero(node):
@@ -331,16 +383,18 @@ def _linear_step(translator, goal, scope, binder, premise, lemma, *arguments):
 
 def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handlers=None,
                        math_registry=_registry, abstract_globals=("Int.lt",),
-                       recursor_handler=None, **options):
+                       recursor_handler=_bind_program_recursor, **options):
     """Build a translator with the checked arithmetic and sequence handlers."""
     translator = LegacyTranslator(
         sort_handlers={"int": _sort, "seq": _sort, "pair": _pair_sort},
         term_handlers={"int": _literal, "value": _value, "app": _call,
                        **dict.fromkeys(_OPERATIONS, _operation), **(term_handlers or {})},
         proof_handlers={"core_law": _law, "induction": _signed_induction, "linear": _linear,
+                        "recursor_base": _recursor_equation, "recursor_step": _recursor_equation,
                         **(proof_handlers or {})},
         bundle_handlers={"functions": _bind_functions, **(bundle_handlers or {})},
         abstract_globals=abstract_globals,
+        legacy_recursor_opacity=recursor_handler is _bind_program_recursor,
         **options,
     )
     translator.math_registry = math_registry

@@ -138,7 +138,7 @@ class LegacyTranslator:
 
     def __init__(self, *, sort_handlers=None, term_handlers=None, proof_handlers=None,
                  bundle_handlers=None, term_schema=None, proof_schema=None,
-                 abstract_globals=()):
+                 abstract_globals=(), legacy_recursor_opacity=False):
         self.sort_handlers = dict(sort_handlers or {})
         self.term_handlers = dict(term_handlers or {})
         self.proof_handlers = dict(proof_handlers or {})
@@ -146,6 +146,7 @@ class LegacyTranslator:
         self.proof_schema = {**_PROOF_FIELDS, **(proof_schema or {})}
         self.bundle_handlers = dict(bundle_handlers or {})
         self.abstract_globals = frozenset(abstract_globals)
+        self.legacy_recursor_opacity = legacy_recursor_opacity
         self.declarations = {}
         self._sort_levels = [(w.universe(0), 1)]
         self.logic = Logic(self.add)
@@ -327,6 +328,7 @@ class LegacyTranslator:
                 family, (domain, predicate) = self._family(goal, "Exists", 2)
                 witness = self.term(node["witness"], scope)
                 body = child("proof")
+                self._same(w.instantiate(predicate["body"], witness.term), body.type)
                 intro = self.logic.constructor(family, "intro")
                 return Proof(w.app(intro, domain, predicate, witness.term, body.term), goal, level)
             case "exists_elim":
@@ -411,10 +413,13 @@ class LegacyTranslator:
             case _:
                 raise TranslationError(f"unsupported legacy evidence {tag!r}")
 
-    @staticmethod
-    def _same(left, right):
+    def _same(self, left, right):
         # Keep the source logical constructors distinct even where the
         # foundation gives them definitionally equal representations.
+        left = self._unfold_function_type(left)
+        right = self._unfold_function_type(right)
+        if left == right:
+            return
         lh, la = _spine(left)
         rh, ra = _spine(right)
         def logical_head(head):
@@ -423,13 +428,16 @@ class LegacyTranslator:
             )
         if logical_head(lh) and logical_head(rh):
             if lh["tag"] == rh["tag"] == "pi":
-                LegacyTranslator._same(lh["domain"], rh["domain"])
-                LegacyTranslator._same(lh["body"], rh["body"])
+                self._same(lh["domain"], rh["domain"])
+                self._same(lh["body"], rh["body"])
             elif lh != rh or len(la) != len(ra):
                 raise TranslationError("different logical constructors in legacy judgment")
             else:
                 for a, b in zip(la, ra, strict=True):
-                    LegacyTranslator._same(a, b)
+                    self._same(a, b)
+        elif (self.legacy_recursor_opacity
+              and any(name.startswith("program.recursor.") for name in _globals(left) | _globals(right))):
+            raise TranslationError("legacy recursor equality requires explicit base or step evidence")
 
     def _level(self, proposition, scope, upper):
         head, arguments = _spine(proposition)
@@ -484,6 +492,7 @@ class LegacyTranslator:
             lifted = TypedTerm(w.lift(left.term), w.lift(left.type), left.level)
             predicate = self._equality(lifted, w.var(0))
             expected = self._equality(replace(left, term=right), end)
+            self._same(expected, other.type)
             # The annotated application makes the kernel check the common
             # middle term even when the second equality is definitionally equal.
             result = self.logic.transport(

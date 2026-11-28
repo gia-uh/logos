@@ -3,8 +3,36 @@ from . import wire as w
 from .translate import TranslationError, TypedTerm
 
 
+def _recursor_step(value, identifier, fixed, depth=0):
+    if isinstance(value, list):
+        return [_recursor_step(item, identifier, fixed, depth) for item in value]
+    if not isinstance(value, dict):
+        return value
+    tag = value["tag"]
+    if tag == "app" and value["id"] == identifier:
+        slots = [depth + 1, *range(depth + fixed + 1, depth + 1, -1)]
+        expected = [{"tag": "bound", "index": index} for index in slots]
+        if value["args"] != expected:
+            raise TranslationError(f"recursor step calls {identifier!r} away from its predecessor")
+        return {"tag": "bound", "index": depth}
+    return {
+        key: _recursor_step(item, identifier, fixed, depth + int(key == "body" and tag in {"forall", "exists"}))
+        for key, item in value.items()
+    }
+
+
+def _normalize_recursor(entry):
+    recursor = entry.get("recursor")
+    if recursor is None:
+        return entry
+    step = _recursor_step(recursor["step"], entry["id"], len(entry["params"]) - 1)
+    return {**entry, "recursor": {**recursor, "step": step}}
+
+
 def _bind_functions(translator, entries, _scope):
     translator.legacy_functions = {}
+    entries = [_normalize_recursor(entry) for entry in entries]
+    translator.bundle = {**translator.bundle, "functions": entries}
     for index, entry in enumerate(entries):
         id_ = entry["id"]
         scope = translator._scope

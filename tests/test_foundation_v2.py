@@ -420,7 +420,7 @@ def test_legacy_recursor_provider_checks_definition_and_base_evidence():
     translator = _legacy_translator(recursor_handler=bind, proof_handlers={"recursor_base": base})
     verify_artifact(import_artifact(raw, translator=translator), strict=True)
     with pytest.raises(LogosProofError, match="no checked native recursor"):
-        verify_artifact(raw, strict=True)
+        import_artifact(raw, translator=_legacy_translator(recursor_handler=None))
 
 
 def test_order_substitution_checks_valid_and_invalid_evidence_for_same_target():
@@ -454,3 +454,53 @@ def test_source_annotations_invalidate_python_receipt_even_when_native_bytes_mat
     assert proof.receipt is None
     logos.check(proof, strict=True)
     assert proof.receipt.artifact == first.artifact
+
+
+def test_public_import_checks_recursor_base_and_keeps_calls_opaque():
+    pytest.importorskip("logos.foundation_v2.program_recursion")
+    zero, negative = (node("int", value=value) for value in ("0", "-1"))
+    functions = [{"id": "f", "name": "constant_zero", "params": ["int"], "result": "int",
+                  "recursor": {"base": zero, "step": zero}}]
+    base = node("eq", left=node("app", id="f", args=[zero]), right=zero)
+    proof = node("recursor_base", id="f")
+    verify_artifact(bundle(base, proof, functions=functions), strict=True)
+
+    forged = node("eq", left=node("app", id="f", args=[negative]), right=zero)
+    with pytest.raises(LogosProofError, match="legacy recursor equality requires explicit"):
+        verify_artifact(bundle(forged, node("refl", term=zero), functions=functions), strict=True)
+
+
+def test_historical_recursor_self_call_must_use_immediate_predecessor():
+    pytest.importorskip("logos.foundation_v2.program_recursion")
+    zero = node("int", value="0")
+    index = node("bound", index=0)
+    predecessor = node("bound", index=1)
+    step_body = node("app", id="f", args=[predecessor])
+    functions = [{"id": "f", "name": "same", "params": ["int"], "result": "int",
+                  "recursor": {"base": zero, "step": step_body}}]
+    base = node("eq", left=node("app", id="f", args=[zero]), right=zero)
+    proof = node("recursor_base", id="f")
+    verify_artifact(bundle(base, proof, functions=functions), strict=True)
+
+    step_body["args"] = [index]
+    with pytest.raises(LogosProofError, match="away from its predecessor"):
+        verify_artifact(bundle(base, proof, functions=functions), strict=True)
+
+
+def test_legacy_append_singleton_length_replays_the_original_equation():
+    from logos.foundation_v2 import sequence
+
+    if not hasattr(sequence, "_sequence_singleton_concat_length_declarations"):
+        pytest.skip("install the checked concat length provider")
+    left, element = (node("symbol", id=name) for name in ("xs", "elt"))
+    right = node("value", op="singleton", args=[element])
+    joined = node("value", op="concat", args=[left, right])
+    total = node("add", left=node("len", seq=left), right=node("len", seq=right))
+    goal = node("eq", left=node("len", seq=joined), right=total)
+    proof = node("core_law", id="seq_concat_len", args=[left, right])
+    declarations = [{"id": "xs", "name": "xs", "sort": "seq"},
+                    {"id": "elt", "name": "elt", "sort": "int"}]
+    verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
+    proof["args"].reverse()
+    with pytest.raises(LogosProofError, match="no checked native concat length"):
+        verify_artifact(bundle(goal, proof, declarations=declarations), strict=True)
