@@ -304,3 +304,25 @@ def test_open_addition_congruence_from_frozen_row_30(tmp_path):
     declarations = _required_declarations(_registry() + [generic], ["Test.genericCongruence", "Int.add"])
     target = _theorem("Test.openAddCongruence", variables(_pi, claim), variables(_lambda, proof))
     _replay(tmp_path, declarations, target)
+
+
+def test_nominal_nonnegative_trichotomy(tmp_path):
+    from logos.foundation_v2.arithmetic_compact import _MAGNITUDE
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_nonnegative_trichotomy_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    declarations = _required_declarations(
+        _registry() + _magnitude_induction_declarations() + _nominal_path_declarations()
+        + _nominal_nonnegative_trichotomy_declarations(), ["Int.nonnegativeTrichotomy"],
+    )
+
+    def claim(a, b):
+        x, y = _app("Int.nonneg", a), _app("Int.nonneg", b)
+        return _app("logic.Or.0.0", _app("Int.lt", x, y), _app(
+            "logic.Or.0.0", _app("logic.Eq.0", _INT, x, y), _app("Int.lt", y, x),
+        ))
+
+    assert declarations[-1]["type"] == _pi(_MAGNITUDE, lambda a: _pi(_MAGNITUDE, lambda b: claim(a, b)))
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
