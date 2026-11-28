@@ -480,3 +480,50 @@ def test_open_addition_congruence_from_frozen_row_30(tmp_path):
     declarations = _required_declarations(_logic_fixture() + _arithmetic_declarations() + [generic], ["Test.genericCongruence", "Int.add"])
     target = _theorem("Test.openAddCongruence", variables(_pi, claim), variables(_lambda, proof))
     _replay(tmp_path, declarations, target)
+
+
+def test_factored_positive_fold_matches_direct_structural_recursion(tmp_path):
+    from logos.foundation_v2.arithmetic import _arrow, _pi, _universe
+    from logos.foundation_v2.arithmetic_compact import _DIGIT, _POSITIVE, _digit, _positive_induct
+    from logos.foundation_v2.arithmetic_fold import _fold_equivalence_declarations
+
+    def expected(result):
+        terminal_type = _arrow(_DIGIT, result)
+        step_type = _arrow(_DIGIT, _arrow(_POSITIVE, _arrow(result, result)))
+
+        def law(terminal, step, p):
+            direct = _positive_induct(
+                lambda _: result,
+                [_app(terminal, _digit(k)) for k in range(1, 8)],
+                lambda low, high, tail: _app(step, low, high, tail),
+                p,
+            )
+            return _app("logic.Eq.0", result, _app("Positive.fold", result, p, terminal, step), direct)
+
+        return _pi(terminal_type, lambda terminal: _pi(
+            step_type, lambda step: _pi(_POSITIVE, lambda p: law(terminal, step, p)),
+        ))
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _fold_equivalence_declarations(),
+        ["Positive.foldAgrees"],
+    )
+    target = declarations[-1]
+    assert target["type"] == _pi(_universe(), expected)
+    _replay(tmp_path, declarations[:-1], target)
+
+
+@pytest.mark.parametrize("a,b", [
+    (63, 1), (511, 2), (4096, 7), (-65, 57),
+    (83, -113), (-513, -7), (-800, 9), (720, -8),
+])
+@pytest.mark.parametrize("operation,compute", [
+    ("Int.add", lambda a, b: a + b), ("Int.sub", lambda a, b: a - b),
+    ("Int.mul", lambda a, b: a * b), ("Int.div", lambda a, b: a // b),
+])
+def test_factored_signed_operations_match_python(tmp_path, a, b, operation, compute):
+    declarations = _required_declarations(_arithmetic_declarations(), [operation])
+    _int_conversion(
+        tmp_path, declarations, _app(operation, _compact_int(a), _compact_int(b)),
+        compute(a, b), literal=_compact_int,
+    )
