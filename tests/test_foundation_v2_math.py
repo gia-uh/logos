@@ -717,3 +717,172 @@ def test_compact_numerals_reflect_natural_equality(tmp_path):
         + _magnitude_step_injectivity_declarations() + [target], [target["id"]],
     )
     _replay(tmp_path, declarations[:-1], target)
+
+
+def test_every_compact_integer_has_a_signed_natural_numeral(tmp_path):
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _magnitude_induction_declarations()
+        + _signed_numeral_declarations(),
+        ["SignedNumeral.toIntSurjective"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_the_signed_natural_numeral_representation_is_unique(tmp_path):
+    from logos.foundation_v2.arithmetic_induction import _compact_numerals_injective, _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations
+    from logos.foundation_v2.arithmetic_step import _magnitude_step_injectivity_declarations, _step_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _step_declarations() + _magnitude_step_injectivity_declarations()
+        + [_compact_numerals_injective()] + _signed_numeral_declarations(), ["SignedNumeral.toIntInjective"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_structural_signed_numerals_order_both_signs(tmp_path):
+    from logos.foundation_v2.arithmetic import _nat_literal
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_least import _bounded_least_declarations
+    from logos.foundation_v2.arithmetic_numeral import (
+        _negative, _nonnegative, _signed_lt, _signed_numeral_declarations, _signed_numeral_order_declarations,
+    )
+
+    cases = [
+        (_negative(_nat_literal(4)), _negative(_nat_literal(2))),
+        (_negative(_nat_literal(3)), _nonnegative(_nat_literal(0))),
+        (_nonnegative(_nat_literal(2)), _nonnegative(_nat_literal(3))),
+    ]
+    registry = (
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _bounded_least_declarations()
+        + _signed_numeral_declarations() + _signed_numeral_order_declarations()
+    )
+    declarations = _required_declarations(registry, ["SignedNumeral.lt", "Order.tt"])
+    for a, b in cases:
+        _replay(tmp_path, declarations, _theorem("Test.numeralLt", _signed_lt(a, b), _app("Order.tt")))
+        _replay(
+            tmp_path, declarations, _theorem("Test.numeralLt", _signed_lt(b, a), _app("Order.tt")), expected_exit=1,
+        )
+
+
+def test_zero_is_a_left_identity_on_nonnegative_compact_integers(tmp_path):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), ["Int.addZeroLeftNonnegative"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_factored_signed_addition_agrees_with_original_sign_recursion(tmp_path):
+    from logos.foundation_v2.arithmetic_fold import _signed_addition_equivalence
+
+    target = _signed_addition_equivalence()
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + [target], [target["id"]],
+    )
+    _replay(tmp_path, declarations[:-1], target)
+
+
+def test_compact_nonnegative_left_one_uses_the_exact_signed_operator(tmp_path):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), ["Int.addOneNonnegative"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_positive_addition_has_right_zero(tmp_path):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations(), ["Positive.addZeroRight"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_structural_signed_numeral_trichotomy(tmp_path):
+    from logos.foundation_v2.arithmetic_least import _bounded_least_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations, _signed_numeral_order_declarations
+    from logos.foundation_v2.arithmetic_numeral_order import _signed_numeral_linear_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _bounded_least_declarations() + _signed_numeral_declarations() + _signed_numeral_order_declarations()
+        + _signed_numeral_linear_declarations(), ["SignedNumeral.trichotomy"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_compact_signed_integer_equality_is_constructively_decidable(tmp_path):
+    from logos.foundation_v2.arithmetic_induction import _compact_numerals_injective, _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_least import _natural_equality_declarations
+    from logos.foundation_v2.arithmetic_numeral import _signed_numeral_declarations
+    from logos.foundation_v2.arithmetic_numeral_equality import _compact_equality_decision_declarations
+    from logos.foundation_v2.arithmetic_step import _magnitude_step_injectivity_declarations, _step_declarations
+
+    logic = _logic_fixture()
+    for declaration in logic:
+        if declaration["id"] == "logic.Exists.0.0":
+            declaration["eliminators"] = [{"id": "logic.Exists.0.0.elim.0", "sort": 0}]
+    declarations = _required_declarations(
+        logic + _arithmetic_declarations() + _order_declarations() + _natural_equality_declarations()
+        + _magnitude_induction_declarations() + _step_declarations() + _magnitude_step_injectivity_declarations()
+        + [_compact_numerals_injective()] + _signed_numeral_declarations() + _compact_equality_decision_declarations(),
+        ["Int.eqDecidable"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_finite_quotient_cover_decides_the_original_signed_existential(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _finite_cover_divisibility_declarations
+    from logos.foundation_v2.arithmetic_least import _bounded_divisibility_declarations, _bounded_least_declarations
+
+    logic = _logic_fixture()
+    for declaration in logic:
+        if declaration["id"] in {"logic.Exists.0.0", "logic.And.0.0"}:
+            declaration["eliminators"] = [{"id": f"{declaration['id']}.elim.0", "sort": 0}]
+    declarations = _required_declarations(
+        logic + _arithmetic_declarations() + _order_declarations()
+        + _bounded_least_declarations() + _bounded_divisibility_declarations()
+        + _finite_cover_divisibility_declarations(), ["Int.existsDecidableWithFiniteCover"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_positive_dividend_excludes_negative_quotient(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _positive_quotient_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _positive_quotient_declarations(), ["Int.noNegativeQuotientOfPositive"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_excluding_negative_witnesses_gives_an_exact_natural_numeral(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _positive_quotient_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _magnitude_induction_declarations() + _positive_quotient_declarations(),
+        ["Int.naturalNumeralWhenNegativesExcluded"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+def test_above_one_implies_exact_positive_compact_representation(tmp_path):
+    from logos.foundation_v2.arithmetic_divisibility import _positive_quotient_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _order_declarations()
+        + _positive_quotient_declarations(), ["Int.aboveOneHasPositiveMagnitude"],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])

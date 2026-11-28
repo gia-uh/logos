@@ -81,3 +81,63 @@ def _positive_comparison_equivalence():
         "Positive.compareFoldAgrees", _pi(_POSITIVE, lambda a: _pi(_POSITIVE, lambda b: claim(a, b))),
         _lambda(_POSITIVE, lambda a: _lambda(_POSITIVE, lambda b: proof(a, b))),
     )
+
+
+def _signed_addition_equivalence():
+    from .arithmetic import _INT
+    from .arithmetic_compact import _MAGNITUDE, _MAGNITUDE_DIFFERENCE, _MAGNITUDE_SUM, _int_cases
+
+    def direct(add, difference, a, b):
+        return _int_cases(
+            _INT,
+            lambda x: _int_cases(
+                _INT,
+                lambda y: _app("Int.nonneg", _app(add, x, y)),
+                lambda y: _app("Int.pred", _app(difference, x, y)),
+                b,
+            ),
+            lambda x: _int_cases(
+                _INT,
+                lambda y: _app("Int.pred", _app(difference, y, x)),
+                lambda y: _app("Int.negSucc", _app("Magnitude.succ", _app(add, x, y))),
+                b,
+            ),
+            a,
+        )
+
+    def factored(add, difference, a, b):
+        return _app("Int.addGeneralByStrategy", add, difference, a, b)
+
+    def claim(add, difference, a, b):
+        return _eq(_INT, factored(add, difference, a, b), direct(add, difference, a, b))
+
+    def prove(add, difference, a):
+        def motive(x):
+            return _pi(_INT, lambda b: claim(add, difference, x, b))
+
+        def choose_right(x, sign):
+            left = _app(sign, x)
+            return _lambda(_INT, lambda b: _app(
+                "Int.rec0", _lambda(_INT, lambda y: claim(add, difference, left, y)),
+                _lambda(_MAGNITUDE, lambda y: _refl(_INT, factored(add, difference, left, _app("Int.nonneg", y)))),
+                _lambda(_MAGNITUDE, lambda y: _refl(_INT, factored(add, difference, left, _app("Int.negSucc", y)))),
+                b,
+            ))
+
+        return _app(
+            "Int.rec0", _lambda(_INT, motive),
+            _lambda(_MAGNITUDE, lambda m: choose_right(m, "Int.nonneg")),
+            _lambda(_MAGNITUDE, lambda m: choose_right(m, "Int.negSucc")),
+            a,
+        )
+
+    def bind(make, body):
+        return make(_MAGNITUDE_SUM, lambda add: make(_MAGNITUDE_DIFFERENCE, lambda diff: make(
+            _INT, lambda a: body(add, diff, a),
+        )))
+
+    return _theorem(
+        "Int.addGeneralByStrategyAgrees",
+        bind(_pi, lambda add, diff, a: _pi(_INT, lambda b: claim(add, diff, a, b))),
+        bind(_lambda, prove),
+    )
