@@ -12,7 +12,7 @@ from logos.book import main as book_main
 USAGE = """usage: python -m logos book [--json|--path|--pdf|--open|--serve]
        python -m logos check [--format v2] [--strict] [--source PATH:FUNCTION] FILE
        python -m logos author [--strict] [--source PATH:FUNCTION] FILE OUTPUT
-       python -m logos inspect [--source PATH:FUNCTION] FILE
+       python -m logos inspect [--strict] [--source PATH:FUNCTION] FILE
 """
 
 
@@ -54,8 +54,7 @@ def _proof_command(command, argv):
     )
 
     parser = argparse.ArgumentParser(prog=f"python -m logos {command}")
-    if command != "inspect":
-        parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--strict", action="store_true")
     parser.add_argument("file", help="proof artifact, or - for stdin")
     parser.add_argument("--source", metavar="PATH:FUNCTION", help="load trusted Python source for legacy program replay")
     if command == "author":
@@ -67,7 +66,7 @@ def _proof_command(command, argv):
         artifact = sys.stdin.buffer.read() if args.file == "-" else Path(args.file).read_bytes()
         with _explicit_source(args.source) as source:
             if command == "inspect":
-                print(inspect_artifact(artifact, source=source), end="")
+                print(inspect_artifact(artifact, strict=args.strict, source=source), end="")
                 return 0
             receipt = verify_artifact(artifact, strict=args.strict, source=source)
             if command == "author":

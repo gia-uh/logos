@@ -216,8 +216,13 @@ def test_public_cli_imports_and_exports_v2(tmp_path):
     subprocess.run([*cli, "author", str(source), str(destination)], check=True, capture_output=True)
     assert destination.read_bytes() == artifact
     for path in (source, destination):
-        result = subprocess.run([*cli, "check", "--strict", str(path)], capture_output=True)
-        assert result.returncode == 3
+        with pytest.raises(LogosProofError) as failure:
+            logos.portable.inspect_artifact(path.read_bytes(), strict=True)
+        assert failure.value.details["exit_code"] == 3
+        for command in ("check", "inspect"):
+            result = subprocess.run([*cli, command, "--strict", str(path)], capture_output=True)
+            assert result.returncode == 3
+            assert not result.stdout
 
 
 def test_public_program_receipt_replays_through_generic_entry_points(tmp_path):
