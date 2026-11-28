@@ -393,3 +393,31 @@ def test_nominal_canonical_order_laws(tmp_path, law):
     assert declarations[-1]["id"] == law
     assert declarations[-1]["type"] == claims[law]
     _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("law", ["lt_succ_le", "lt_succ_fwd"])
+def test_nominal_successor_laws(tmp_path, law):
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_laws import (
+        _nominal_canonical_order_declarations, _nominal_linear_declarations,
+    )
+    from logos.foundation_v2.arithmetic_order_nominal_step import _nominal_step_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    declarations = _required_declarations(
+        _registry() + _magnitude_induction_declarations()
+        + _nominal_nonnegative_declarations() + _nominal_path_declarations()
+        + _nominal_linear_declarations() + _nominal_trichotomy_declarations()
+        + _nominal_canonical_order_declarations()
+        + _nominal_step_declarations(), [law],
+    )
+    lt = lambda a, b: _app("Int.lt", a, b)
+    successor = lambda a: _app("Int.add", a, _int_literal(1))
+    claims = {
+        "lt_succ_le": lambda a, b: _arrow(lt(a, b), _app("Int.le", successor(a), b)),
+        "lt_succ_fwd": lambda a, b: _arrow(lt(a, successor(b)), _arrow(lt(b, a), _app("logic.False"))),
+    }
+    assert declarations[-1]["type"] == _pi(_INT, lambda a: _pi(_INT, lambda b: claims[law](a, b)))
+    _replay(tmp_path, declarations[:-1], declarations[-1])
