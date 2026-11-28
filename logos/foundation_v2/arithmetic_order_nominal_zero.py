@@ -2,8 +2,8 @@
 
 from .arithmetic import _INT, _app, _arrow, _global, _lambda, _pi, _theorem, _universe
 from .arithmetic_compact import (
-    _DIGIT, _MAGNITUDE, _POSITIVE, _digit, _int_literal,
-    _magnitude_literal, _positive, _positive_induct,
+    _MAGNITUDE, _POSITIVE, _int_literal,
+    _magnitude_literal, _positive,
 )
 from .arithmetic_induction import _eq, _refl, _transport
 from .arithmetic_order_nominal import _le, _lt, _next, _nonnegative, _nonneg_intro
@@ -94,36 +94,6 @@ def _zero_le_nonnegative():
                 claim(n), lambda at_n: _app("Int.le.raiseRight", _ZERO, _pos(n), at_n),
             )),
             m,
-        )),
-    )
-
-
-def _positive_pred_succ():
-    def claim(p):
-        return _eq(_MAGNITUDE, _app("Positive.pred", _app("Positive.succ", p)), _positive(p))
-
-    def method(lo, hi, ih):
-        def more(d):
-            return _app("Positive.more", d, hi)
-
-        low_methods = [_refl(_MAGNITUDE, _positive(more(_digit(k)))) for k in range(7)]
-        low_methods.append(_transport(
-            _MAGNITUDE, _app("Positive.pred", _app("Positive.succ", hi)), _positive(hi), ih,
-            lambda value: _eq(
-                _MAGNITUDE,
-                _app("Magnitude.joinDigit", _digit(7), _app("Positive.pred", _app("Positive.succ", hi))),
-                _app("Magnitude.joinDigit", _digit(7), value),
-            ),
-            _refl(_MAGNITUDE, _app(
-                "Magnitude.joinDigit", _digit(7), _app("Positive.pred", _app("Positive.succ", hi)),
-            )),
-        ))
-        return _app("Digit.rec0", _lambda(_DIGIT, lambda d: claim(more(d))), *low_methods, lo)
-
-    return _theorem(
-        "Positive.predSucc", _pi(_POSITIVE, claim),
-        _lambda(_POSITIVE, lambda p: _positive_induct(
-            claim, [_refl(_MAGNITUDE, _magnitude_literal(k)) for k in range(1, 8)], method, p,
         )),
     )
 
@@ -225,7 +195,6 @@ def _nominal_zero_declarations():
             lambda a, b, h: _app("Int.lt.preservesNonnegative", a, b, h),
         ),
         _zero_le_nonnegative(),
-        _positive_pred_succ(),
         _negative_step(),
         _negative_lt_zero(),
         *_not_lt_zero_is_nonnegative(),
