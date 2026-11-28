@@ -36,6 +36,8 @@ def _registry():
 
 
 def require(translator, name):
+    if name in translator.required_math_names:
+        return w.global_(name)
     try:
         from .arithmetic import _required_declarations
         declarations = _required_declarations(translator.math_registry(), (name,))
@@ -51,6 +53,7 @@ def require(translator, name):
         raise TranslationError(f"no checked native declaration for {name!r}")
     for declaration in declarations:
         translator.add(declaration)
+    translator.required_math_names.update(members)
     return w.global_(name)
 
 
@@ -294,5 +297,6 @@ def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handle
         **options,
     )
     translator.math_registry = math_registry
+    translator.required_math_names = set()
     translator.recursor_handler = recursor_handler
     return translator

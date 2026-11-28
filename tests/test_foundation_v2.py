@@ -309,6 +309,20 @@ def test_open_addition_congruence_uses_checked_shared_declaration():
     submitted = json.loads(receipt.artifact)
     assert any(d["id"] == "logic.congr.0.0" and d["kind"] == "theorem"
                for d in submitted["declarations"])
+    from logos.foundation_v2.arithmetic import _arithmetic_declarations
+
+    declarations_by_id = {d["id"]: d for d in submitted["declarations"]}
+    assert declarations_by_id["Int.add"] == next(
+        d for d in _arithmetic_declarations() if d["id"] == "Int.add"
+    )
+    integer = wire.global_("Int")
+    add = wire.global_("Int.add")
+    eq = wire.global_("logic.Eq.0")
+    x, y, offset = (wire.var(index) for index in (2, 1, 0))
+    meaning = wire.app(wire.global_("logic.Implies.0.0"), wire.app(eq, integer, x, y),
+                       wire.app(eq, integer, wire.app(add, x, offset), wire.app(add, y, offset)))
+    expected = wire.pi(integer, wire.pi(integer, wire.pi(integer, meaning)))
+    assert declarations_by_id[submitted["target"]]["type"] == expected
 
 
 def test_python_verification_submits_only_native_v2_bytes(monkeypatch):

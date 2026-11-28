@@ -533,10 +533,11 @@ class LegacyTranslator:
     def _abstract_proof(self, type_, body):
         # A theorem checked with neutral parameters avoids repeatedly unfolding
         # the same arithmetic operations while checking its logical proof.
-        used = _globals(type_) | _globals(body)
-        selected = set(self.abstract_globals & used)
+        body_globals = _globals(body)
+        selected = self.abstract_globals & body_globals
         if not selected:
             return body
+        used = _globals(type_) | body_globals
         parameters = {}
         for id_, declaration in self.declarations.items():
             domain = declaration.get("type")
