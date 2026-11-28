@@ -115,12 +115,10 @@ def _contributions(xs, threshold, start, stop, bit):
     )
 
 
-def _count_from_cut(weight_zero, weight_one):
+def _count_from_cut(weight_zero, weight_one, zero_interval, one_interval):
     """``rowsum`` of the full left input, cut at the cursor ``i``."""
     _, rank, _, rowsum, _, _, _ = _rectangle_folds()
     _, _, rowsum_agrees_rank, *_ = _rectangle_laws()
-    zero_interval = _interval_lemma(rank, _weight, 0)
-    one_interval = _interval_lemma(rank, _weight, 1)
 
     @logos.theorem
     def cross_row_count(left: Seq, right: Seq, i: Int, j: Int):
@@ -234,11 +232,10 @@ def _zero_row_left(left, right, j):
     )
 
 
-def _exhausted_row(weight_zero):
+def _exhausted_row(weight_zero, zero_interval):
     """When every left element is at most the right head, the row is zero."""
     _, rank, _, rowsum, _, _, _ = _rectangle_folds()
     _, _, rowsum_agrees_rank, *_ = _rectangle_laws()
-    zero_interval = _interval_lemma(rank, _weight, 0)
 
     @logos.theorem
     def cross_row_zero(left: Seq, right: Seq, j: Int):
@@ -374,14 +371,14 @@ def _exit_count(tail_zero, cross_row_zero):
     @logos.theorem
     def merge_exit_count(left: Seq, right: Seq, i: Int, j: Int, across: Int):
         return logos.chain(
+            across == rowmajor(j, left, right, length(left)),
+            Not((i < length(left)) & (j < length(right))),
             Lit(0) <= i, i <= length(left),
             Lit(0) <= j, j <= length(right),
             ordered(length(left), left),
             ordered(length(right), right),
             _values_in_domain(left), _values_in_domain(right),
             _guarded_lower(left, right, i, j),
-            Not((i < length(left)) & (j < length(right))),
-            across == rowmajor(j, left, right, length(left)),
             across == colmajor(length(left), left, right, length(right)),
         )
 
@@ -390,6 +387,8 @@ def _exit_count(tail_zero, cross_row_zero):
         from logos.authoring import Fact
         from logos.kernel import ForallElim, ForallIntro, HypRef, ImpliesElim, ImpliesIntro
 
+        current = p.assume(across == rowmajor(j, left, right, length(left)))
+        stopped = p.assume(Not((i < length(left)) & (j < length(right))))
         i_nonnegative = p.assume(Lit(0) <= i)
         i_in_left = p.assume(i <= length(left))
         j_nonnegative = p.assume(Lit(0) <= j)
@@ -399,8 +398,6 @@ def _exit_count(tail_zero, cross_row_zero):
         left_domain = p.assume(_values_in_domain(left))
         right_domain = p.assume(_values_in_domain(right))
         lower = p.assume(_guarded_lower(left, right, i, j))
-        stopped = p.assume(Not((i < length(left)) & (j < length(right))))
-        current = p.assume(across == rowmajor(j, left, right, length(left)))
         size_left = length(left)
         size_right = length(right)
 
@@ -519,7 +516,7 @@ def _guarded_lower(left, right, i, j):
 
 
 def _earlier(left, right, i, j):
-    p_position = Var("ordered_p", int)
+    p_position = Var("lower_p", int)
     return ForallNode(
         p_position,
         ((Lit(0) <= p_position) & (p_position < i))
@@ -527,16 +524,104 @@ def _earlier(left, right, i, j):
     )
 
 
+def _not_le_lt():
+    """A failed ``a <= b`` in the total order gives ``b < a``."""
+
+    @logos.theorem
+    def not_le_lt(a: Int, b: Int):
+        return logos.chain(~(a <= b), b < a)
+
+    @not_le_lt.proof
+    def prove_not_le_lt(p, a, b):
+        not_le = p.assume(~(a <= b))
+        at_least = p.order("le_total", a, b)
+        with p.cases(at_least) as cases:
+            with cases.left() as below:
+                cases.finish(p.ex_falso(p.not_elim(not_le, below)))
+            with cases.right() as above:
+                with p.contradict(b < a) as strict:
+                    with p.cases(p.order("lt_trichotomy", a, b)) as order_cases:
+                        with order_cases.left() as a_below:
+                            ordered = p.order("lt_to_le", a, b, using=[a_below])
+                            order_cases.finish(p.ex_falso(p.not_elim(not_le, ordered)))
+                        with order_cases.right() as rest:
+                            with p.cases(rest) as alternatives:
+                                with alternatives.left() as same:
+                                    reflexive = p.order("le_refl", b)
+                                    rewritten = p.subst(reflexive, p.symm(same))
+                                    alternatives.finish(p.ex_falso(p.not_elim(not_le, rewritten)))
+                                with alternatives.right() as b_below:
+                                    alternatives.finish(p.ex_falso(
+                                        p.not_elim(strict.assumption, b_below)))
+                            order_cases.finish(alternatives.result)
+                    strict.finish(order_cases.result)
+                cases.finish(strict.result)
+        return cases.result
+
+    return not_le_lt
+
+
+def _count_step(cross_row_count, order):
+    """One take-right step of the loop counter, tied to the rectangle row."""
+    _, rank, _, rowsum, _, rowmajor, colmajor = _rectangle_folds()
+
+    @logos.theorem
+    def merge_count_step(left: Seq, right: Seq, i: Int, j: Int, across: Int):
+        return logos.chain(
+            Lit(0) <= i, i < length(left),
+            Lit(0) <= j, j < length(right),
+            ordered(length(left), left),
+            _values_in_domain(left), _values_in_domain(right),
+            _earlier(left, right, i, j),
+            ~(nth(left, i) <= nth(right, j)),
+            across == rowmajor(j, left, right, length(left)),
+            across + (length(left) - i) == rowmajor(j + 1, left, right, length(left)),
+        )
+
+    @merge_count_step.proof
+    def prove_step(p, left, right, i, j, across):
+        i_nonnegative = p.assume(Lit(0) <= i)
+        i_below = p.assume(i < length(left))
+        j_nonnegative = p.assume(Lit(0) <= j)
+        j_below = p.assume(j < length(right))
+        left_order = p.assume(ordered(length(left), left))
+        left_domain = p.assume(_values_in_domain(left))
+        right_domain = p.assume(_values_in_domain(right))
+        earlier = p.assume(_earlier(left, right, i, j))
+        not_le = p.assume(~(nth(left, i) <= nth(right, j)))
+        current = p.assume(across == rowmajor(j, left, right, length(left)))
+        head_above = p.apply(order, nth(left, i), nth(right, j), not_le)
+        j_nonnegative_ord = p.order("not_lt_le", j, 0, using=[
+            _not_negative(p, j_nonnegative, j)
+        ])
+        step = p.recursor_step(rowmajor, j, _not_negative(p, j_nonnegative, j),
+                               left, right, length(left))
+        count = p.apply(
+            cross_row_count, left, right, i, j,
+            i_nonnegative, p.linear(i <= length(left), using=[i_below]), i_below,
+            j_nonnegative, j_below, left_order, left_domain, right_domain,
+            earlier, head_above,
+        )
+        return _linear_equality(p, p.goal, step, count, current)
+
+    return merge_count_step
+
+
 def _merge_count_lemmas():
     """The checked count lemmas, built once per process."""
     global _COUNT_CACHE
     if _COUNT_CACHE is None:
         zero, one = _weight_lemmas()
-        cutoff = _count_from_cut(zero, one)
-        exhausted = _exhausted_row(zero)
+        _, rank, _, _, _, _, _ = _rectangle_folds()
+        zero_interval = _interval_lemma(rank, _weight, 0)
+        one_interval = _interval_lemma(rank, _weight, 1)
+        cutoff = _count_from_cut(zero, one, zero_interval, one_interval)
+        exhausted = _exhausted_row(zero, zero_interval)
         tail = _tail_zero_lemma(None)
+        order = _not_le_lt()
         _COUNT_CACHE = (zero, one, cutoff, exhausted, tail,
-                        _exit_count(tail, exhausted))
+                        _exit_count(tail, exhausted),
+                        _count_step(cutoff, order))
     return _COUNT_CACHE
 
 

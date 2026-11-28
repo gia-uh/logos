@@ -26,8 +26,23 @@ from logos.sequence import length, nth
 _WIDTH = 2_000_000_000
 
 
+_FOLD_CACHE: dict[tuple[int, str], tuple] = {}
+
+
 def _folds(factor, tag):
-    """Row, prefix, cross and right folds for a fixed comparator factor."""
+    """Row, prefix, cross and right folds for a fixed comparator factor.
+
+    The folds are cached by ``(factor, tag)`` so a transport module and a
+    contract module can cite the same recursor atoms instead of rebuilding
+    equal-looking functions that the kernel treats as distinct symbols.
+    """
+    key = (factor, tag)
+    if key not in _FOLD_CACHE:
+        _FOLD_CACHE[key] = _build_folds(factor, tag)
+    return _FOLD_CACHE[key]
+
+
+def _build_folds(factor, tag):
     if factor not in (1, 2):
         raise ValueError("the triangular comparator factor must be one or two")
 

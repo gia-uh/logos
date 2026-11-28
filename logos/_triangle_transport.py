@@ -10,7 +10,7 @@ transports a fold from the original sequence to the slice.
 The bridge ``row_agrees_total`` changes a row fold indexed by an endpoint into
 the value-threshold fold used by the weighted lemmas.  ``total_slice_stable``
 and ``prefix_slice_stable`` show that the first ``count`` terms of a slice do
-not depend on where the slice ends.  ``right_transport`` is the induction that
+not depend on where the slice ends.  ``triangle_right_transport`` is the induction that
 combines them.
 """
 from __future__ import annotations
@@ -32,16 +32,39 @@ def _not_negative(p, lower, variable):
     return natural.result
 
 
-def _transport(*, factor):
+_TERM_CACHE: dict[tuple[int, str], tuple] = {}
+_TRANSPORT_CACHE: dict[tuple[int, str], tuple] = {}
+
+
+def _transport_terms(*, factor, tag=None):
+    """The folds, the threshold total and the slice laws for one family."""
+    tag = tag or f"transport_{factor}"
+    key = (factor, tag)
+    if key not in _TERM_CACHE:
+        row, prefix, cross, right = _folds(factor, tag)
+
+        def weight(left, right_value):
+            return (left - factor * right_value + _WIDTH - 1) // _WIDTH
+
+        total, _ = _constant_interval(weight, name=f"{tag}_total", increment=1)
+        slice_prefix, full_slice = _slice_lemmas(total)
+        _TERM_CACHE[key] = (row, prefix, cross, right, total, slice_prefix, full_slice)
+    return _TERM_CACHE[key]
+
+
+def _transport(*, factor, tag=None):
     """Return the checked slice-transport laws for the triangle fold."""
-    tag = f"transport_{factor}"
-    row, prefix, cross, right = _folds(factor, tag)
+    tag = tag or f"transport_{factor}"
+    key = (factor, tag)
+    if key not in _TRANSPORT_CACHE:
+        _TRANSPORT_CACHE[key] = _build_transport(
+            factor, tag, _transport_terms(factor=factor, tag=tag)
+        )
+    return _TRANSPORT_CACHE[key]
 
-    def weight(left, right_value):
-        return (left - factor * right_value + _WIDTH - 1) // _WIDTH
 
-    total, _ = _constant_interval(weight, name=f"{tag}_total", increment=1)
-    slice_prefix, _full_slice = _slice_lemmas(total)
+def _build_transport(factor, tag, terms):
+    row, prefix, cross, right, total, slice_prefix, _full_slice = terms
 
     @logos.theorem
     def row_agrees_total(xs: Seq, hi: Int, endpoint: Int):
@@ -153,13 +176,13 @@ def _transport(*, factor):
         return induction.result
 
     @logos.theorem
-    def right_transport(xs: Seq, cut: Int, count: Int):
+    def triangle_right_transport(xs: Seq, cut: Int, count: Int):
         return logos.chain(
             0 <= cut, 0 <= count, cut + count <= length(xs),
             right(count, xs, cut) == prefix(count, _slice(xs, cut, cut + count)),
         )
 
-    @right_transport.proof
+    @triangle_right_transport.proof
     def prove_right_transport(p, xs, cut, count):
         cut_nonnegative = p.assume(0 <= cut)
         count_nonnegative = p.assume(0 <= count)
@@ -239,10 +262,10 @@ def _transport(*, factor):
         nonnegative = p.assume(0 <= count)
         bound = p.assume(cut + count <= length(xs))
         split = p.apply(triangle_split, xs, cut, count, start, nonnegative, bound)
-        transport = p.apply(right_transport, xs, cut, count, start, nonnegative, bound)
+        transport = p.apply(triangle_right_transport, xs, cut, count, start, nonnegative, bound)
         return _linear_equality(p, p.goal, split, transport)
 
     return (
         row_agrees_total, total_slice_stable, prefix_slice_stable,
-        right_transport, triangle_compose,
+        triangle_right_transport, triangle_compose,
     )

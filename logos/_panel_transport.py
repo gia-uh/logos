@@ -40,7 +40,13 @@ def _conserved(rank, bound, left, right):
     )
 
 
+_PANEL_TERM_CACHE = None
+
+
 def _panel_terms():
+    global _PANEL_TERM_CACHE
+    if _PANEL_TERM_CACHE is not None:
+        return _PANEL_TERM_CACHE
     weight1, rank1, *_ = _plain_folds()
 
     def weight2(value, threshold):
@@ -77,10 +83,19 @@ def _panel_terms():
         lambda i, previous, L, R, l: previous + colsum2(l, L, R, i),
         parameters={"L": Seq, "R": Seq, "l": int},
     )
-    return weight1, rank1, weight2, rank2, row2, rowsum2, colsum2, rowmajor2, colmajor2
+    _PANEL_TERM_CACHE = (
+        weight1, rank1, weight2, rank2, row2, rowsum2, colsum2, rowmajor2, colmajor2,
+    )
+    return _PANEL_TERM_CACHE
+
+
+_PANEL_CACHE = None
 
 
 def _panel_laws():
+    global _PANEL_CACHE
+    if _PANEL_CACHE is not None:
+        return _PANEL_CACHE
     weight1, rank1, weight2, rank2, row2, rowsum2, colsum2, rowmajor2, colmajor2 = _panel_terms()
     indicator = _indicator_complement(weight1)
 
@@ -384,8 +399,9 @@ def _panel_laws():
             p, p.goal, first, transported_left, p.symm(second), transported_right,
         )
 
-    return (
+    _PANEL_CACHE = (
         row2_complement, rowsum2_agrees_rank1, colsum2_agrees_row2,
         colmajor2_zero, column2_increment, panel_fubini,
         panel_left_transport, panel_right_transport, panel_rectangle_transport,
     )
+    return _PANEL_CACHE

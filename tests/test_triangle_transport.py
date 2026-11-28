@@ -13,7 +13,7 @@ NAMES = (
     "row_agrees_total",
     "total_slice_stable",
     "prefix_slice_stable",
-    "right_transport",
+    "triangle_right_transport",
     "triangle_compose",
 )
 
