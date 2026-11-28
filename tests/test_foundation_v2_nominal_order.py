@@ -462,3 +462,40 @@ def test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, direct
 
 def test_structural_weak_order_implies_nominal_weak_order(tmp_path):
     test_nominal_and_structural_order_agree_on_natural_numerals(tmp_path, "from", "Weak")
+
+
+@pytest.mark.parametrize("law", ["Int.inductFrom", "le_not_lt"])
+def test_nominal_general_bound_induction_and_exclusion(tmp_path, law):
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal import _nominal_nonnegative_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_induction import _nominal_signed_lower_bound_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_laws import (
+        _nominal_canonical_order_declarations, _nominal_linear_declarations,
+    )
+    from logos.foundation_v2.arithmetic_order_nominal_trichotomy import _nominal_trichotomy_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    declarations = _required_declarations(
+        _registry() + _magnitude_induction_declarations() + _nominal_nonnegative_declarations()
+        + _nominal_path_declarations() + _nominal_linear_declarations() + _nominal_trichotomy_declarations()
+        + _nominal_canonical_order_declarations() + _nominal_signed_lower_bound_declarations(),
+        [law],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
+@pytest.mark.parametrize("bound", [1, 2])
+def test_nominal_frozen_literal_start_order(tmp_path, bound):
+    from logos.foundation_v2.arithmetic_equality import _equality_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_induction import _nominal_literal_lower_bound_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_laws import _nominal_linear_declarations
+    from logos.foundation_v2.arithmetic_order_nominal_zero import _nominal_path_declarations
+
+    law = f"Int.le{bound}OfNoLt"
+    declarations = _required_declarations(
+        _registry() + _equality_declarations() + _magnitude_induction_declarations()
+        + _nominal_path_declarations() + _nominal_linear_declarations()
+        + _nominal_literal_lower_bound_declarations(), [law],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
