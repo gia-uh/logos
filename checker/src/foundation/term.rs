@@ -53,6 +53,10 @@ impl Term {
         })
     }
 
+    pub(super) fn height(&self) -> u16 {
+        self.height
+    }
+
     pub(super) fn global(id: &str) -> Self {
         Self::atom(Node::Global { id: id.into() })
     }

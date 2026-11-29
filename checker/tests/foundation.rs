@@ -316,11 +316,11 @@ fn neutral_dag() -> (Value, Value) {
 }
 
 #[test]
-fn conversion_reflexivity_accepts_the_previously_exhausted_identity() {
+fn conversion_congruence_accepts_the_previously_exhausted_identity() {
     // With stock conversion this artifact spends the 250,000 work budget
     // comparing `d18 zero` with itself, node by node down an exponential
     // unfolding. Both sides are the same typed term, so the bounded
-    // reflexivity test settles each conversion in a few ticks.
+    // congruence attempt settles each conversion in a few ticks.
     let (mut artifact, a) = neutral_dag();
     let ds = artifact["declarations"].as_array_mut().unwrap();
     ds.push(json!({"kind":"postulate","id":"witness","type":app(global("P"), a.clone()), "origin":"Stress input"}));
@@ -358,11 +358,11 @@ fn conversion_reflexivity_accepts_the_previously_exhausted_identity() {
 }
 
 #[test]
-fn conversion_of_dissimilar_shared_dags_still_exhausts_the_work_limit() {
-    // `d18 (identity zero)` and `d18 zero` are definitionally equal only after
-    // every level unfolds, and they never become syntactically identical, so
-    // the reflexivity test cannot shortcut the comparison: the expansion still
-    // spends the shared work budget and fails closed.
+fn conversion_of_dissimilar_shared_dags_is_settled_by_congruence() {
+    // `d18 (identity zero)` and `d18 zero` are definitionally equal. They never
+    // become syntactically identical, but every level has the same `d`
+    // application with convertible arguments, so the bounded congruence attempt
+    // settles the pair without unfolding the exponential tree.
     let (mut artifact, a) = neutral_dag();
     let ds = artifact["declarations"].as_array_mut().unwrap();
     let nat = global("Nat");
@@ -372,15 +372,28 @@ fn conversion_of_dissimilar_shared_dags_still_exhausts_the_work_limit() {
     let hidden = app(global("d18"), app(global("identity"), global("zero")));
     ds.push(json!({"kind":"postulate","id":"witness","type":app(global("P"), hidden), "origin":"Stress input"}));
     ds.push(
-        json!({"kind":"theorem","id":"result","type":app(global("P"), a),"body":global("witness")}),
+        json!({"kind":"theorem","id":"result","type":app(global("P"), a.clone()),"body":global("witness")}),
     );
-    check(&artifact, 1, "work limit");
+    let normal = run(
+        &serde_json::to_vec(&artifact).unwrap(),
+        &["check", "--json", "-"],
+    );
+    assert_eq!(normal.status.code(), Some(0), "{normal:?}");
+    let verified: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(verified["target"], "result");
+    assert_eq!(verified["type"], app(global("P"), a.clone()));
+
+    // Strict mode still denies the postulates.
+    let denied = check(&artifact, 3, "");
+    assert_eq!(denied["status"], "policy_denied");
+    assert_eq!(denied["type"], verified["type"]);
 }
 
 #[test]
-fn conversion_reflexivity_keeps_ordinary_type_checking_first() {
+fn conversion_congruence_keeps_ordinary_type_checking_first() {
     // A body that looks like the expected type but is not a term of it must
-    // still be rejected: the shortcut compares the inferred type with the
+    // still be rejected: conversion compares the inferred type with the
     // expected type, never the term with the type.
     let mut artifact = fixture("unreachable");
     artifact["declarations"][2]["body"] = global("Nat");
