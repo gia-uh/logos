@@ -208,6 +208,8 @@ def _ground_integer(node, depth=0, fuel=None):
             return _bounded_integer(value)
         case "pow":
             exponent = node["exponent"]
+            if type(exponent) is not int or not 0 <= exponent < 2**32:
+                raise TranslationError("invalid unsigned legacy integer")
             if exponent == 0:
                 return 1
             base = _ground_integer(node["base"], depth + 1, fuel)
@@ -216,8 +218,40 @@ def _ground_integer(node, depth=0, fuel=None):
             return None
 
 
+def _power_bits(base, exponent):
+    """Upper bound on the result width, checked before expanding a closed power."""
+    if abs(base) <= 1:
+        return 1
+    return exponent * (abs(base).bit_length() - 1) + 1
+
+
+def _squared_power(translator, base, exponent):
+    """Build the same product as the repeated-product rule through squaring.
+
+    The term is still a product of exactly ``exponent`` copies of ``base``;
+    only the association changes, so the native conversion computes the same
+    integer while keeping the wire term compact and the source base visible.
+    """
+    mul = require(translator, "Int.mul")
+    result = power = base
+    remaining = exponent - 1
+    while remaining:
+        if remaining & 1:
+            result = w.app(mul, result, power)
+        remaining >>= 1
+        if remaining:
+            power = w.app(mul, power, power)
+    return result
+
+
 def _power(translator, node, scope):
-    """Elaborate legacy power as the documented repeated product of the base."""
+    """Elaborate legacy power as a checked product of the source base.
+
+    The target always keeps the source base term.  Small exponents use the
+    documented left-associated repeated product; closed bases with larger
+    exponents use the same product tree through squaring, because the exact
+    integer is never substituted for the power expression in the target.
+    """
     from .arithmetic import _int_literal
 
     domain, level = translator.sort("int", scope)
@@ -227,11 +261,15 @@ def _power(translator, node, scope):
     if exponent == 0:
         return TypedTerm(_int_literal(1), domain, level)
     base = translator.term(node["base"], scope)
+    if base.type != domain:
+        raise TranslationError("legacy power base must be an integer")
     closed = _ground_integer(node["base"])
-    if closed is not None:
-        return TypedTerm(_int_literal(_exact_power(closed, exponent)), domain, level)
+    if closed is not None and _power_bits(closed, exponent) > _MAX_INTEGER_BITS:
+        raise TranslationError("integer conversion exceeds resource limit")
     if exponent > _MAX_CONVERSION_DEPTH:
-        raise TranslationError("power conversion exceeds resource limit")
+        if closed is None:
+            raise TranslationError("power conversion exceeds resource limit")
+        return TypedTerm(_squared_power(translator, base.term, exponent), domain, level)
     product = _int_literal(1)
     mul = require(translator, "Int.mul")
     for _ in range(exponent):

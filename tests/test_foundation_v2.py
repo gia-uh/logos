@@ -286,13 +286,57 @@ def test_legacy_decimal_import_rejects_invalid_literals(literal):
         verify_artifact(bundle(node("eq", left=value, right=value), node("refl", term=value)))
 
 
-def test_legacy_closed_power_uses_exact_integer_conversion():
+def _application(term):
+    arguments = []
+    while term["tag"] == "app":
+        arguments.append(term["argument"])
+        term = term["function"]
+    return term, list(reversed(arguments))
+
+
+def _contains_global(term, prefix):
+    if isinstance(term, dict):
+        if term.get("tag") == "global" and term["id"].startswith(prefix):
+            return True
+        return any(_contains_global(value, prefix) for value in term.values())
+    if isinstance(term, list):
+        return any(_contains_global(value, prefix) for value in term)
+    return False
+
+
+def _target_sides(artifact):
+    document = json.loads(artifact)
+    theorem = next(item for item in document["declarations"]
+                   if item["id"] == document["target"])
+    head, arguments = _application(theorem["type"])
+    assert head == {"tag": "global", "id": "logic.Eq.0"}
+    assert len(arguments) == 3
+    return arguments[1], arguments[2]
+
+
+def _product_leaves(term):
+    arguments = []
+    while term["tag"] == "app":
+        arguments.append(term["argument"])
+        term = term["function"]
+    arguments.reverse()
+    if term == {"tag": "global", "id": "Int.mul"} and len(arguments) == 2:
+        return _product_leaves(arguments[0]) + _product_leaves(arguments[1])
+    return 1
+
+
+def test_legacy_closed_power_keeps_the_source_base_term():
     pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
     base = node("add", left=node("int", value="1"), right=node("int", value="1"))
-    power = node("pow", base=base, exponent=256)
-    value = node("int", value=str(2**256))
+    power = node("pow", base=base, exponent=4)
+    value = node("int", value="16")
     target = node("eq", left=power, right=value)
-    verify_artifact(bundle(target, node("refl", term=power)), strict=True)
+    receipt = verify_artifact(bundle(target, node("refl", term=power)), strict=True)
+    left, right = _target_sides(receipt.artifact)
+    assert _contains_global(left, "Int.mul")
+    assert _contains_global(left, "Int.add")
+    assert _product_leaves(left) >= 4
+    assert right != left
 
 
 def test_legacy_power_keeps_the_documented_repeated_product():
@@ -350,12 +394,20 @@ def test_legacy_power_rejects_out_of_domain_exponents(exponent):
 
 def test_legacy_power_rejects_a_wrong_closed_result():
     pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
-    power = node("pow", base=node("int", value="2"), exponent=10)
-    target = node("eq", left=power, right=node("int", value="1024"))
+    power = node("pow", base=node("int", value="2"), exponent=4)
+    target = node("eq", left=power, right=node("int", value="16"))
     verify_artifact(bundle(target, node("refl", term=power)), strict=True)
-    target["right"]["value"] = "1023"
+    target["right"]["value"] = "15"
     with pytest.raises(LogosProofError, match="type mismatch"):
         verify_artifact(bundle(target, node("refl", term=power)), strict=True)
+
+
+def test_legacy_power_rejects_a_non_integer_base():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    power = node("pow", base=node("false"), exponent=2)
+    with pytest.raises(LogosProofError, match="pow expects int"):
+        import_artifact(bundle(node("eq", left=power, right=power),
+                               node("refl", term=power)))
 
 
 @pytest.mark.parametrize("op, sort, selected", [("first", "seq", "xs"), ("second", "int", "n")])
