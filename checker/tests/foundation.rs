@@ -290,8 +290,24 @@ fn exhausts_bytes_depth_and_kernel_work() {
         Some(1)
     );
 
-    // Each unfolding duplicates a checked argument. Comparing the two
-    // neutral trees eventually spends the shared work budget.
+    let expensive = fixture("distinct-d14");
+    check(&expensive, 1, "work limit exceeded");
+    let output = run(
+        &serde_json::to_vec(&expensive).unwrap(),
+        &["check", "--json", "-"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let refusal: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert!(
+        refusal["error"]
+            .as_str()
+            .unwrap()
+            .contains("work limit exceeded")
+    );
+}
+
+#[test]
+fn shared_identity_preserves_the_postulate_judgment() {
     let mut artifact = fixture("unreachable");
     let ds = artifact["declarations"].as_array_mut().unwrap();
     ds.truncate(1);
@@ -313,5 +329,63 @@ fn exhausts_bytes_depth_and_kernel_work() {
     ds.push(
         json!({"kind":"theorem","id":"result","type":app(global("P"), a),"body":global("witness")}),
     );
-    check(&artifact, 1, "work limit");
+    check_three_postulates(&artifact);
+}
+
+fn check_three_postulates(artifact: &Value) {
+    let out = run(
+        &serde_json::to_vec(artifact).unwrap(),
+        &["check", "--json", "-"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let judgment: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let denied = check(artifact, 3, "");
+    assert_eq!(judgment["status"], "verified");
+    assert_eq!(denied["status"], "policy_denied");
+    assert_eq!(judgment["target"], "result");
+    assert_eq!(
+        judgment["type"],
+        artifact["declarations"].as_array().unwrap().last().unwrap()["type"]
+    );
+    for key in ["target", "type", "assumptions", "unverified_program_ref"] {
+        assert_eq!(judgment[key], denied[key]);
+    }
+    let names: Vec<_> = judgment["assumptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["P", "combine", "witness"]);
+}
+
+#[test]
+fn stock_accepted_conversions_preserve_their_judgments() {
+    check_three_postulates(&fixture("distinct-d12"));
+    for name in ["unused-index-16", "closed-index-d12"] {
+        let artifact = fixture(name);
+        let strict = check(&artifact, 0, "");
+        let normal = run(
+            &serde_json::to_vec(&artifact).unwrap(),
+            &["check", "--json", "-"],
+        );
+        assert_eq!(normal.status.code(), Some(0));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&normal.stdout).unwrap(),
+            strict
+        );
+        assert_eq!(strict["assumptions"], json!([]));
+        assert_eq!(strict["target"], artifact["target"]);
+        assert_eq!(
+            strict["type"],
+            artifact["declarations"].as_array().unwrap().last().unwrap()["type"]
+        );
+    }
+    let mut invalid = fixture("unused-index-16");
+    invalid["declarations"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["type"] = json!({"tag": "pi", "domain": global("Nat"), "body": global("Nat")});
+    check(&invalid, 1, "type mismatch");
 }
