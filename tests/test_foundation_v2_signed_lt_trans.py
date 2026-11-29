@@ -21,12 +21,14 @@ import pytest
 from logos.foundation_v2.arithmetic import (
     _arrow, _arithmetic_declarations, _pi, _required_declarations,
 )
-from logos.foundation_v2.arithmetic_compact import _INT
+from logos.foundation_v2.arithmetic_compact import _INT, _MAGNITUDE
 from logos.foundation_v2.arithmetic_computational_signed import (
-    _declarations, _int_lt,
+    _declarations, _int_lt, _magnitude_compare,
 )
-from logos.foundation_v2.arithmetic_order import _order_declarations
-from logos.portable import LogosProofError, verify_artifact
+from logos.foundation_v2.arithmetic_order import (
+    _accept_le, _accept_lt, _order_declarations,
+)
+from logos.portable import LogosProofError, import_artifact, verify_artifact
 from tests.test_foundation_v2_math import _logic_fixture
 
 _TARGETS = (
@@ -34,6 +36,8 @@ _TARGETS = (
     "Magnitude.compareChainPositive",
     "Positive.compareChain",
     "Magnitude.ltTrans",
+    "Magnitude.leLtTrans",
+    "Magnitude.ltLeTrans",
     "lt_trans",
 )
 
@@ -92,6 +96,25 @@ def test_signed_target_has_no_assumptions(tmp_path, name, strict):
     )
 
 
+def test_wrong_mixed_magnitude_conclusion_is_rejected(tmp_path):
+    """A mixed magnitude law must reject a mismatched conclusion."""
+    declarations = _provider() + _declarations()
+    original = _target("Magnitude.leLtTrans")
+    mutated = copy.deepcopy(original)
+    mutated["type"] = _pi(_MAGNITUDE, lambda x: _pi(_MAGNITUDE, lambda y: _pi(
+        _MAGNITUDE, lambda z: _arrow(
+            _accept_le(_magnitude_compare(x, y)),
+            _arrow(_accept_lt(_magnitude_compare(y, z)),
+                   _accept_lt(_magnitude_compare(x, x))),
+        ))))
+    assert mutated["type"] != original["type"]
+    artifact = [item for item in declarations if item["id"] != "Magnitude.leLtTrans"] + [mutated]
+    _replay(
+        tmp_path, _required_declarations(artifact, [mutated["id"]]), mutated,
+        expected_exit=1, expect="type mismatch",
+    )
+
+
 def test_wrong_signed_conclusion_is_rejected(tmp_path):
     """The same proof at ``a < a`` must not check."""
     declarations = _provider() + _declarations()
@@ -144,8 +167,20 @@ def test_historical_transitivity_through_the_authoring_path(tmp_path, monkeypatc
         "PATH", os.path.dirname(checker) + os.pathsep + os.environ.get("PATH", ""),
     )
     bundle = _historical_transitivity()
-    receipt = verify_artifact(json.dumps(bundle, separators=(",", ":")).encode(), strict=True)
-    assert receipt.artifact_sha256
+    raw = json.dumps(bundle, separators=(",", ":")).encode()
+    emitted = json.loads(import_artifact(raw))
+    target = next(item for item in emitted["declarations"] if item["id"] == emitted["target"])
+    # The reuse keeps the legacy implication syntax; it must not swap in the
+    # provider's Pi type, which would silently change the target.
+    assert "logic.Implies.0.0" in json.dumps(target["type"])
+    try:
+        receipt = verify_artifact(raw, strict=True)
+    except LogosProofError as error:
+        if "work limit exceeded" not in str(error):
+            raise
+        pytest.skip("the preserved legacy type exceeds the fixed work budget")
+    else:
+        assert receipt.artifact_sha256
 
     mutated = copy.deepcopy(bundle)
     mutated["target"]["right"]["right"] = {

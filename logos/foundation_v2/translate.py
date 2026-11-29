@@ -137,39 +137,78 @@ def _proposition(term, level):
     return TypedTerm(term, w.universe(level), level + 1)
 
 
-def _unfold_implication_alias(term):
-    """Replace ``logic.Implies`` applications by the Pi they abbreviate.
+def _canonical_implication_alias(declaration):
+    """Whether a declaration is the exact transparent alias ``A -> B``.
+
+    The name prefix alone says nothing about the body: a legacy bundle can
+    declare any global starting with ``logic.Implies.``.  Only the generated
+    definition with the canonical type and body may be unfolded.
+    """
+    identifier = declaration.get("id", "")
+    parts = identifier.split(".")
+    if (declaration.get("kind") != "definition" or len(parts) != 4
+            or parts[:2] != ["logic", "Implies"]):
+        return False
+    try:
+        domain_level, body_level = int(parts[2]), int(parts[3])
+    except ValueError:
+        return False
+    if domain_level < 0 or body_level < 0:
+        return False
+    type_ = w.pi(
+        w.universe(domain_level),
+        w.pi(w.universe(body_level), w.universe(max(domain_level, body_level))),
+    )
+    body = w.lam(
+        w.universe(domain_level),
+        w.lam(w.universe(body_level), w.pi(w.var(1), w.var(1))),
+    )
+    return declaration.get("type") == type_ and declaration.get("body") == body
+
+
+def _implication_aliases(declarations):
+    return frozenset(
+        identifier for identifier, declaration in declarations.items()
+        if _canonical_implication_alias(declaration)
+    )
+
+
+def _unfold_implication_alias(term, aliases):
+    """Replace canonical ``logic.Implies`` applications by the Pi they abbreviate.
 
     Reuse compares a legacy target against a provider theorem syntactically. The
     v1 implication rule records ``logic.Implies`` while arithmetic providers
     state the same function type directly; unfolding the alias lets an identical
-    provider be reused instead of copied into a second wrapper theorem.
+    provider be reused.  Only the canonical generated definitions in ``aliases``
+    are unfolded, never a global that merely shares the name prefix.
     """
     if isinstance(term, dict):
         if term.get("tag") == "app":
             function = term["function"]
             if (function.get("tag") == "app"
                     and function.get("function", {}).get("tag") == "global"
-                    and function["function"].get("id", "").startswith("logic.Implies.")):
+                    and function["function"].get("id") in aliases):
                 return {
                     "tag": "pi",
-                    "domain": _unfold_implication_alias(function["argument"]),
-                    "body": w.lift(_unfold_implication_alias(term["argument"]), 1),
+                    "domain": _unfold_implication_alias(function["argument"], aliases),
+                    "body": w.lift(
+                        _unfold_implication_alias(term["argument"], aliases), 1,
+                    ),
                 }
             return {
                 "tag": "app",
-                "function": _unfold_implication_alias(function),
-                "argument": _unfold_implication_alias(term["argument"]),
+                "function": _unfold_implication_alias(function, aliases),
+                "argument": _unfold_implication_alias(term["argument"], aliases),
             }
         if term.get("tag") in {"pi", "lambda"}:
             return {
                 "tag": term["tag"],
-                "domain": _unfold_implication_alias(term["domain"]),
-                "body": _unfold_implication_alias(term["body"]),
+                "domain": _unfold_implication_alias(term["domain"], aliases),
+                "body": _unfold_implication_alias(term["body"], aliases),
             }
         return term
     if isinstance(term, list):
-        return [_unfold_implication_alias(item) for item in term]
+        return [_unfold_implication_alias(item, aliases) for item in term]
     return term
 
 
@@ -619,7 +658,8 @@ class LegacyTranslator:
         # provider theorem of the identical type, preserving named legacy lemmas.
         selected = self.declarations[target]
         type_, body = selected["type"], selected["body"]
-        normalized = _unfold_implication_alias(type_)
+        aliases = _implication_aliases(self.declarations)
+        normalized = _unfold_implication_alias(type_, aliases)
         remaining = normalized
         binders = 0
         while body["tag"] == "lambda":
@@ -633,13 +673,15 @@ class LegacyTranslator:
         name = head["id"]
         original = self.declarations.get(name)
         if (name == target or name in self._lemmas or original is None or original["kind"] != "theorem"
-                or _unfold_implication_alias(original["type"]) != normalized):
+                or _unfold_implication_alias(original["type"], aliases) != normalized):
             return
         others = [entry for key, entry in self.declarations.items() if key not in {name, target}]
         if name in _globals(others):
             return
         self.declarations = {
-            (target if key == name else key): ({**entry, "id": target} if key == name else entry)
+            (target if key == name else key): (
+                {**entry, "id": target, "type": type_} if key == name else entry
+            )
             for key, entry in self.declarations.items() if key != target
         }
 

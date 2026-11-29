@@ -21,7 +21,9 @@ from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE
 from .arithmetic_computational_lex import (
     _CHAIN_TRIPLES, _chain, _declarations as _lex_declarations, _nested,
 )
-from .arithmetic_order import _CMP, _EMPTY, _TT, _UNIT, _absurd, _accept_lt
+from .arithmetic_order import (
+    _CMP, _EMPTY, _TT, _UNIT, _absurd, _accept_le, _accept_lt,
+)
 
 
 def _int_lt(a, b):
@@ -237,9 +239,84 @@ def _lt_trans():
     )
 
 
+def _accept_for(kind):
+    return _accept_lt if kind == "lt" else _accept_le
+
+
+def _inhabited(kind, comparison):
+    if comparison["id"] == "Order.greater":
+        return False
+    return kind == "le" or comparison["id"] == "Order.less"
+
+
+def _accept_claim(kinds, pp, qq, rr):
+    first_accept, second_accept, goal_accept = (_accept_for(kind) for kind in kinds)
+    return _arrow(first_accept(pp), _arrow(second_accept(qq), goal_accept(rr)))
+
+
+def _corner_accept_method(kinds, pp, qq, rr):
+    first_accept, second_accept, goal_accept = (_accept_for(kind) for kind in kinds)
+    first_type = first_accept(pp)
+    second_type = second_accept(qq)
+    goal_live = _inhabited(kinds[2], rr)
+    if not _inhabited(kinds[0], pp):
+        if not goal_live:
+            return _lambda(first_type, lambda bad: _lambda(second_type, lambda _: bad))
+        return _lambda(first_type, lambda bad: _lambda(
+            second_type, lambda _: _absurd(goal_accept(rr), bad)))
+    if not _inhabited(kinds[1], qq):
+        if not goal_live:
+            return _lambda(first_type, lambda _: _lambda(second_type, lambda bad: bad))
+        return _lambda(first_type, lambda _: _lambda(
+            second_type, lambda bad: _absurd(goal_accept(rr), bad)))
+    return _lambda(first_type, lambda _: _lambda(second_type, lambda _: _TT))
+
+
+def _chain_accept_term_as(kinds, p, q, r, value):
+    def claim(pp, qq, rr):
+        return _accept_claim(kinds, pp, qq, rr)
+
+    motive = _lambda(_CMP, lambda pp: _lambda(_CMP, lambda qq: _lambda(_CMP, lambda rr:
+        _lambda(_chain(pp, qq, rr), lambda _: claim(pp, qq, rr)))))
+    methods = [_corner_accept_method(kinds, p0, q0, r0)
+               for _, (p0, q0, r0) in _CHAIN_TRIPLES]
+    return _app("Order.chain.rec0", motive, *methods, p, q, r, value)
+
+
+def _magnitude_trans(identifier, kinds):
+    first_accept, second_accept, goal_accept = (_accept_for(kind) for kind in kinds)
+
+    def claim(x, y, z):
+        return _arrow(
+            first_accept(_magnitude_compare(x, y)),
+            _arrow(second_accept(_magnitude_compare(y, z)),
+                   goal_accept(_magnitude_compare(x, z))),
+        )
+
+    def proof(x, y, z):
+        p = _magnitude_compare(x, y)
+        q = _magnitude_compare(y, z)
+        r = _magnitude_compare(x, z)
+        return _lambda(first_accept(p), lambda first: _lambda(
+            second_accept(q), lambda second: _app(
+                _chain_accept_term_as(kinds, p, q, r,
+                                      _magnitude_chain_term(x, y, z)),
+                first, second,
+            ),
+        ))
+
+    return _theorem(
+        identifier,
+        _nested(_pi, [_MAGNITUDE] * 3, claim),
+        _nested(_lambda, [_MAGNITUDE] * 3, proof),
+    )
+
+
 def _declarations():
     return [
         *_lex_declarations(),
         _magnitude_lt_trans(),
+        _magnitude_trans("Magnitude.leLtTrans", ("le", "lt", "lt")),
+        _magnitude_trans("Magnitude.ltLeTrans", ("lt", "le", "lt")),
         _lt_trans(),
     ]
