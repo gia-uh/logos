@@ -105,6 +105,36 @@ def _chain_inductive():
     )
 
 
+def _chain_swap():
+    """chain p q r -> chain q p r: the first two comparisons commute.
+
+    Both orders are admitted triples, so every corner maps to the constructor
+    with the first two indices exchanged.  The chain proof itself has no
+    fields to move.
+    """
+
+    def claim(p, q, r):
+        return _chain(q, p, r)
+
+    def method(p0, q0, r0):
+        swapped = _CHAIN_NAME[(q0["id"], p0["id"], r0["id"])]
+        return _global(swapped)
+
+    motive = _lambda(_CMP, lambda pp: _lambda(_CMP, lambda qq: _lambda(_CMP, lambda rr:
+        _lambda(_chain(pp, qq, rr), lambda _: claim(pp, qq, rr)))))
+    methods = [method(p0, q0, r0) for _, (p0, q0, r0) in _CHAIN_TRIPLES]
+    return _theorem(
+        "Order.chainSwap",
+        _nested(_pi, [_CMP] * 3, lambda p, q, r: _arrow(
+            _chain(p, q, r), _chain(q, p, r),
+        )),
+        _nested(_lambda, [_CMP] * 3, lambda p, q, r: _lambda(
+            _chain(p, q, r),
+            lambda value: _app("Order.chain.rec0", motive, *methods, p, q, r, value),
+        )),
+    )
+
+
 def _lex_chain():
     """chain p q r -> chain l1 l2 l3 -> chain (lex p l1) (lex q l2) (lex r l3).
 
@@ -762,9 +792,17 @@ def _positive_chain():
     )
 
 
-def _declarations():
+def _declarations(prefix=()):
+    """The chain kernel; ``prefix`` is checked right after the chain itself.
+
+    The signed module places its generic accept laws there so an artifact that
+    needs one pays for it before the large positive chain.
+    """
+
     return [
         _chain_inductive(),
+        *prefix,
+        _chain_swap(),
         _lex_chain(),
         _chain_lt_inductive(),
         _lex_chain_lt(),
