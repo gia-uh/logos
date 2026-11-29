@@ -291,6 +291,8 @@ def _div_nonneg():
 
 
 def _division_declarations():
+    from .arithmetic_division_lt import _division_lt_declarations
+
     return [
         _div_by_definition(),
         _quotient_nonnegative(),
@@ -299,4 +301,5 @@ def _division_declarations():
         _divisor_nonnegative(),
         _div_nonneg_for(),
         _div_nonneg(),
+        *_division_lt_declarations(),
     ]
