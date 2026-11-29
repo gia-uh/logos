@@ -164,15 +164,23 @@ def test_swapped_chain_indices_are_rejected(tmp_path):
 
 
 def test_archived_row39_reaches_the_providers(tmp_path):
-    """Row 39 keeps its exact bytes; the missing-law error is gone."""
+    """Row 39 verifies through the installed providers with its exact target."""
     path = ("/home/apiad/Workspace/.playground/logos-core-audit-f637/"
             "lt_trans.logos")
     if not os.path.exists(path):
         pytest.skip("archived row 39 is not present")
     data = open(path, "rb").read()
-    with pytest.raises(LogosProofError) as error:
-        verify_artifact(data, strict=True)
-    assert "no checked native declaration" not in str(error.value)
+    receipt = verify_artifact(data, strict=True)
+    artifact = json.loads(receipt.artifact)
+    target = artifact["declarations"][-1]
+    assert target["id"] == artifact["target"] == "legacy.target"
+    # The archived target closes over the bundle's unused Seq binder too.
+    domains = []
+    node = target["type"]
+    while node["tag"] == "pi":
+        domains.append(node["domain"])
+        node = node["body"]
+    assert [entry.get("id") for entry in domains[:4]] == ["Int", "Int", "Int", "Seq"]
 
 
 def test_malformed_archived_row39_is_rejected(tmp_path):

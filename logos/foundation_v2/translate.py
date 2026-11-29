@@ -93,6 +93,28 @@ def _spine(term):
     return term, tuple(reversed(arguments))
 
 
+# Below this many declarations every archived artifact fits the frozen
+# checker's work budget in elaboration order, so their bytes stay unchanged.
+_PACKAGING_MIN_DECLARATIONS = 40
+
+
+def _topological(order, dependencies, keys):
+    emitted = []
+    emitted_set = set()
+
+    def visit(key):
+        if key in emitted_set or key not in keys:
+            return
+        for dependency in sorted(dependencies[key] & keys, key=order.index):
+            visit(dependency)
+        emitted_set.add(key)
+        emitted.append(key)
+
+    for key in order:
+        visit(key)
+    return emitted
+
+
 def _globals(value):
     names = set()
 
@@ -228,6 +250,7 @@ class LegacyTranslator:
         self.abstract_globals = frozenset(abstract_globals)
         self.legacy_recursor_opacity = legacy_recursor_opacity
         self.declarations = {}
+        self.provider_roots = set()
         self._sort_levels = [(w.universe(0), 1)]
         self.logic = Logic(self.add)
 
@@ -656,6 +679,17 @@ class LegacyTranslator:
             if (domain is not None and id_ in used
                     and (id_ in selected or _globals(domain) & parameters.keys())):
                 parameters[id_] = domain
+        # A concrete declaration whose type spells the unfolding of a selected
+        # definition cannot consume a term left neutral at that definition: the
+        # checker would have to convert the parameter's type with the unfolded
+        # one.  le_lt_trans spells Int.compare and Order.acceptlt directly, so
+        # an abstract lt_to_le proof is rejected at the helper.  Keep the direct
+        # proof, which is well typed and still closes the same statement.
+        if unfolded and any(
+                _globals(self.declarations[name].get("type")) & unfolded
+                for name in body_globals - parameters.keys()
+                if name in self.declarations):
+            return body
         if not parameters:
             return body
         names = tuple(parameters)
@@ -709,6 +743,49 @@ class LegacyTranslator:
             for key, entry in self.declarations.items() if key != target
         }
 
+    def _package(self, declarations, target):
+        # The frozen checker shares one table across the whole artifact.  Large
+        # artifacts press its fixed work budget, and the order in which the
+        # providers are checked decides whether the heavy comparison chain is
+        # still in that table when the target is checked.  Emit the largest
+        # proof-referenced provider cone first, in the declaration order the
+        # provider was elaborated in, then every remaining declaration in
+        # topological order.  Small artifacts keep their elaboration order.
+        if len(declarations) < _PACKAGING_MIN_DECLARATIONS:
+            return declarations
+        pool = {item["id"]: item for item in declarations}
+        order = [item["id"] for item in declarations]
+        owner = {}
+        for item in declarations:
+            owner[item["id"]] = item["id"]
+            for member in [*item.get("constructors", ()), *item.get("eliminators", ())]:
+                owner[member["id"]] = item["id"]
+        dependencies = {
+            key: {owner[name] for name in _globals(item) if name in owner} - {key}
+            for key, item in pool.items()
+        }
+        roots = [name for name in order
+                 if name in self.provider_roots and name != target]
+        if not roots:
+            return declarations
+
+        def cone(root):
+            seen = set()
+            pending = [root]
+            while pending:
+                key = pending.pop()
+                if key in seen:
+                    continue
+                seen.add(key)
+                pending.extend(dependencies[key])
+            return seen
+
+        root = max(roots, key=lambda name: (len(cone(name)), -order.index(name)))
+        block = cone(root)
+        prefix = [key for key in order if key in block and key != target]
+        rest = _topological(order, dependencies, set(order) - block - {target})
+        return [pool[key] for key in (*prefix, *rest, target)]
+
     def translate(self, bundle, *, program_ref=None):
         """Translate a decoded v1 bundle. The output still needs native replay."""
         _validate_bundle(bundle, self.term_schema, self.proof_schema, self.sort_handlers)
@@ -752,7 +829,7 @@ class LegacyTranslator:
                 target += "."
         self._checked_theorem(target, bundle["proof"], self.formula(bundle["target"], self._scope))
         self._reuse_direct_theorem(target)
-        declarations = list(self.declarations.values())
+        declarations = self._package(list(self.declarations.values()), target)
         referenced = _globals(declarations)
         declarations = [
             {**item, "eliminators": [entry for entry in item["eliminators"]
