@@ -1,0 +1,218 @@
+"""Replay the archived punycode ``adapt`` theorem against canonical source.
+
+The frozen row-63 archive contains the exact target, contract, declared
+environment and program body of the production-contract chapter.  This
+importer binds that archive to the canonical Python body, regenerates the
+source verification conditions through the generic program layer, and checks
+the archived evidence for the conditions the archive actually contains.
+"""
+from __future__ import annotations
+
+from hashlib import sha256
+import inspect
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from logos.contracts import LogosContractError, _bind_source, _program_theorem
+from logos.expr import (
+    Add, And, Div, Eq, Implies, Le, Lit, Lt, Mul, Neg, Not, Or, Sub, Var,
+)
+from logos.kernel import ProgramRef, Refl
+from logos.portable import (
+    LogosProofError, ProofReceipt, artifact_bytes, statement_declarations,
+)
+from logos.programs import ProgramContract
+from logos.proofs import ProofSearchError, build_program_obligations
+
+from .programs import _check_program, _source_obligations
+from .programs_translation import _elaborate_program_input, _program_obligation_input
+from .receipts import _ObligationEvidence, _check_regenerated_claim
+from .receipts_program import _encode_program_receipt
+
+
+_ARCHIVE = "224b61edc6e420f6b588631ee1bd0d92bfa31692e0b1b3b02056cb6c812adeb8"
+_SOURCE = "a633eefc6683a295844ccd45d2eedc5e83948bc009b4abef6e30632a99803064"
+_THEOREM = "adapt_bias_nonnegative"
+
+
+def _decode(node, symbols):
+    """Read the archived expression fragment into authoring expressions."""
+    tag = node["tag"]
+    if tag == "int":
+        return Lit(int(node["value"]))
+    if tag == "symbol":
+        try:
+            return symbols[node["id"]]
+        except KeyError as error:
+            raise ValueError(f"archived expression names unknown symbol {node['id']!r}") from error
+    if tag in {"add", "sub", "mul", "div"}:
+        return {"add": Add, "sub": Sub, "mul": Mul, "div": Div}[tag](
+            _decode(node["left"], symbols), _decode(node["right"], symbols),
+        )
+    if tag == "neg":
+        return Neg(_decode(node["operand"], symbols))
+    if tag in {"eq", "le", "lt"}:
+        return {"eq": Eq, "le": Le, "lt": Lt}[tag](
+            _decode(node["left"], symbols), _decode(node["right"], symbols),
+        )
+    if tag == "and":
+        return And(_decode(node["left"], symbols), _decode(node["right"], symbols))
+    if tag == "or":
+        return Or(_decode(node["left"], symbols), _decode(node["right"], symbols))
+    if tag == "not":
+        return Not(_decode(node["operand"], symbols))
+    if tag == "implies":
+        return Implies(_decode(node["left"], symbols), _decode(node["right"], symbols))
+    raise ValueError(f"unsupported archived expression tag {tag!r}")
+
+
+def _program_shape(program):
+    return json.dumps(
+        {key: value for key, value in program.items() if key != "obligations"},
+        sort_keys=True, separators=(",", ":"),
+    )
+
+
+def _loop(program):
+    loops = [statement for statement in program["body"] if statement.get("tag") == "while"]
+    if len(loops) != 1:
+        raise ValueError("adapt archive must contain exactly one loop")
+    return loops[0]
+
+
+def _prepare(function, archive):
+    """Bind the frozen archive to live source and return (theorem, evidence, archive)."""
+    raw = archive if isinstance(archive, bytes) else Path(archive).read_bytes()
+    if sha256(raw).hexdigest() != _ARCHIVE:
+        raise ValueError("adapt archive differs from frozen row 63")
+    try:
+        original = json.loads(raw)
+    except (ValueError, UnicodeError) as error:
+        raise ValueError(f"adapt archive is not valid JSON: {error}") from error
+    if original.get("format") != "logos-proof-v1" or original.get("theory") != "logos-core-v1":
+        raise ValueError("adapt archive is not a legacy core proof")
+    if original.get("name") != _THEOREM or original.get("custom_axioms") != []:
+        raise ValueError("adapt archive statement name or axioms differ from the frozen row")
+    if original.get("proof") != {"tag": "program_ref", "id": "g1"}:
+        raise ValueError("adapt archive proof is not program reference g1")
+    programs = original.get("programs")
+    if not isinstance(programs, list) or len(programs) != 1 or programs[0].get("id") != "g1":
+        raise ValueError("adapt archive must contain exactly program g1")
+
+    if getattr(function, "__name__", None) != "adapt":
+        raise ValueError("adapt source function must be named adapt")
+    source_path = inspect.getsourcefile(function)
+    if source_path is None or sha256(Path(source_path).read_bytes()).hexdigest() != _SOURCE:
+        raise ValueError("adapt source differs from the frozen canonical example")
+    names, variables, fragment = _bind_source(function)
+    if fragment.program is None:
+        raise ValueError("adapt source is not a single-loop program")
+
+    result = Var("result", int)
+    locals_by_name = {item.name: item.var for item in fragment.program.locals}
+    ghosts_by_name = {item.name: item.var for item in fragment.program.ghosts}
+    symbols = {}
+    for entry in original.get("declarations", []):
+        name = entry.get("name")
+        if name in variables:
+            variable = variables[name]
+        elif name in locals_by_name:
+            variable = locals_by_name[name]
+        elif name in ghosts_by_name:
+            variable = ghosts_by_name[name]
+        elif name == result.name:
+            variable = result
+        else:
+            raise ValueError(f"archived declaration {name!r} has no live source variable")
+        symbols[entry["id"]] = variable
+
+    contract = ProgramContract(
+        requires=_decode(programs[0]["requires"], symbols),
+        ensures=_decode(programs[0]["ensures"], symbols),
+        invariant=_decode(_loop(programs[0])["invariant"], symbols),
+        variant=_decode(_loop(programs[0])["variant"], symbols),
+    )
+    theorem = _program_theorem(
+        SimpleNamespace(__name__=_THEOREM), function, variables, names, fragment, result, contract,
+    )
+
+    live = json.loads(artifact_bytes(
+        theorem.name, theorem.statement, statement_declarations(theorem.statement),
+        ProgramRef(theorem.program, theorem.statement),
+    ))
+    if live["target"] != original["target"]:
+        raise ValueError("adapt target differs from the archived statement")
+    if live["functions"] != original["functions"]:
+        raise ValueError("adapt function declaration differs from the archived environment")
+    if live["declarations"] != original["declarations"]:
+        raise ValueError("adapt typed declarations differ from the archived environment")
+    if _program_shape(live["programs"][0]) != _program_shape(programs[0]):
+        raise ValueError("adapt body or contract differs from the archived program")
+
+    archived = {}
+    for obligation in programs[0].get("obligations", []):
+        if obligation["id"] in archived:
+            raise ValueError("adapt archive repeats an obligation")
+        archived[obligation["id"]] = obligation["proof"]
+    expected = set(build_program_obligations(theorem.program))
+    if set(archived) != expected:
+        missing = sorted(expected - set(archived))
+        extra = sorted(set(archived) - expected)
+        raise ValueError(f"adapt archived obligations differ: missing={missing} extra={extra}")
+    return theorem, archived, original
+
+
+def _elaborate(name, goal, source_ref, archived):
+    """Replay archived evidence for its own condition, or search a new proof."""
+    if name not in archived:
+        return _elaborate_program_input(
+            _program_obligation_input(name, goal), source_ref,
+        )
+    from .program_evidence import _program_translator
+
+    bundle = json.loads(artifact_bytes(
+        name, goal, statement_declarations(goal), Refl(Lit(0)),
+    ))
+    bundle["proof"] = archived[name]
+    native = _program_translator().translate(bundle, program_ref=source_ref)
+    output = json.loads(native)
+    selected = next(item for item in output["declarations"] if item["id"] == output["target"])
+    return _ObligationEvidence(native, output["target"], selected["type"])
+
+
+def _audit_adapt(function, archive, *, checker, cwd):
+    """Return one row per regenerated source VC, including the first failure."""
+    theorem, archived, _ = _prepare(function, archive)
+    plan, = _source_obligations(theorem)
+    rows = []
+    for name, goal in plan.conditions.items():
+        try:
+            evidence = _elaborate(name, goal, plan.source_ref, archived)
+            checked = _check_regenerated_claim(
+                evidence.artifact, evidence.artifact, checker=checker, cwd=cwd,
+            )
+            rows.append((name, "verified", checked.artifact_sha256))
+        except (ProofSearchError, LogosProofError, ValueError) as error:
+            rows.append((name, f"{type(error).__name__}: {error}", None))
+    return rows
+
+
+def _replay_adapt(function, archive, *, checker, cwd, artifact=None):
+    theorem, archived, _ = _prepare(function, archive)
+
+    def elaborate(name, goal, source_ref):
+        return _elaborate(name, goal, source_ref, archived)
+
+    try:
+        programs = _check_program(
+            theorem, elaborate=elaborate, checker=checker, cwd=cwd,
+        )
+    except ProofSearchError:
+        raise
+    except (LogosContractError, LogosProofError, ValueError) as error:
+        raise ValueError(f"could not replay adapt source: {error}") from error
+    receipt = _encode_program_receipt(programs)
+    if artifact is not None and receipt.artifact != artifact:
+        raise ValueError("stored adapt receipt differs from regenerated judgments")
+    return receipt

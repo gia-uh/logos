@@ -1,0 +1,186 @@
+"""Source-bound replay of the archived punycode adapt proof (frozen row 63)."""
+from __future__ import annotations
+
+import copy
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from logos.__main__ import _explicit_source
+from logos.foundation_v2 import program_adapt
+from logos.foundation_v2.program_adapt import _audit_adapt, _prepare, _replay_adapt
+from logos.portable import LogosProofError, verify_artifact
+
+
+ARCHIVE = os.environ.get("LOGOS_ADAPT_ARCHIVE")
+CHECKER = os.environ.get("LOGOS_FOUNDATION_CHECKER")
+
+
+def frozen_archive():
+    if ARCHIVE is None:
+        pytest.skip("set LOGOS_ADAPT_ARCHIVE to frozen row 63")
+    return Path(ARCHIVE).read_bytes()
+
+
+def adapt_function():
+    from book.examples.punycode_adapt import adapt
+
+    return adapt
+
+
+def native(tmp_path):
+    if CHECKER is None:
+        pytest.skip("set LOGOS_FOUNDATION_CHECKER to the installed checker")
+    return Path(CHECKER), tmp_path
+
+
+@pytest.fixture
+def checker(tmp_path):
+    return native(tmp_path)
+
+
+def test_archive_regenerates_the_exact_target_and_environment():
+    theorem, archived, original = _prepare(adapt_function(), frozen_archive())
+    assert theorem.name == "adapt_bias_nonnegative"
+    assert original["name"] == theorem.name
+    assert set(archived) == {
+        "loop0.preserve", "loop0.exit", "loop0.variant_nonnegative",
+        "loop0.variant_decreases", "main",
+    }
+    # _prepare already compared the regenerated target, declarations, function
+    # and program against the archived bytes.  Reconstruct it once more here so
+    # the test would fail if that comparison were weakened.
+    from logos.kernel import ProgramRef
+    from logos.portable import artifact_bytes, statement_declarations
+
+    live = json.loads(artifact_bytes(
+        theorem.name, theorem.statement, statement_declarations(theorem.statement),
+        ProgramRef(theorem.program, theorem.statement),
+    ))
+    assert live["target"] == original["target"]
+    assert live["functions"] == original["functions"]
+    assert live["declarations"] == original["declarations"]
+    assert {
+        key: value for key, value in live["programs"][0].items() if key != "obligations"
+    } == {
+        key: value for key, value in original["programs"][0].items() if key != "obligations"
+    }
+
+
+def test_public_source_reaches_the_first_missing_obligation():
+    with pytest.raises(LogosProofError, match=r"loop0\.preserve: .*linear combination"):
+        verify_artifact(frozen_archive(), strict=True, source=adapt_function())
+
+
+def test_detached_archive_refuses_to_invent_the_source():
+    with pytest.raises(LogosProofError, match="requires its explicit source function"):
+        verify_artifact(frozen_archive(), strict=True)
+
+
+def test_each_obligation_reports_its_own_first_missing_dependency(checker):
+    executable, cwd = checker
+    rows = _audit_adapt(adapt_function(), frozen_archive(), checker=executable, cwd=cwd)
+    assert [name for name, _, _ in rows] == [
+        "loop0.preserve", "loop0.exit", "loop0.variant_nonnegative",
+        "loop0.variant_decreases", "main", "division0.nonzero",
+        "division1.nonzero", "division2.nonzero",
+    ]
+    status = {name: (detail, digest) for name, detail, digest in rows}
+    for verified in (
+        "loop0.variant_nonnegative", "division0.nonzero", "division2.nonzero",
+    ):
+        assert status[verified][0] == "verified"
+        assert status[verified][1] is not None
+    assert "mul_nonneg" in status["loop0.exit"][0]
+    assert "div_lt" in status["loop0.variant_decreases"][0]
+    assert "linear combination" in status["loop0.preserve"][0]
+    assert "single order chain" in status["main"][0]
+    assert "integer order premises" in status["division1.nonzero"][0]
+
+
+def test_source_copy_with_the_same_bytes_is_accepted(tmp_path):
+    source = Path("book/examples/punycode_adapt.py")
+    copy = tmp_path / source.name
+    copy.write_bytes(source.read_bytes())
+    with _explicit_source(f"{copy}:adapt") as function:
+        theorem, _, _ = _prepare(function, frozen_archive())
+    assert theorem.name == "adapt_bias_nonnegative"
+
+
+def test_changed_source_body_is_refused(tmp_path):
+    source = Path("book/examples/punycode_adapt.py")
+    changed = tmp_path / source.name
+    changed.write_bytes(source.read_bytes().replace(b"delta > 455", b"delta > 456"))
+    with _explicit_source(f"{changed}:adapt") as function:
+        with pytest.raises(ValueError, match="source differs"):
+            _prepare(function, frozen_archive())
+        with pytest.raises(LogosProofError, match="source differs"):
+            verify_artifact(frozen_archive(), strict=True, source=function)
+
+
+def test_changed_archived_target_is_refused(monkeypatch):
+    original = json.loads(frozen_archive())
+    original["target"] = {"tag": "false"}
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    with pytest.raises(ValueError, match="target differs"):
+        _prepare(adapt_function(), mutated)
+
+
+def test_changed_archived_premise_is_refused(monkeypatch):
+    original = json.loads(frozen_archive())
+    original["programs"][0]["requires"]["left"]["right"]["value"] = "1"
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    with pytest.raises(ValueError, match="body or contract differs"):
+        _prepare(adapt_function(), mutated)
+
+
+def test_changed_archived_body_is_refused(monkeypatch):
+    original = json.loads(frozen_archive())
+    original["programs"][0]["body"][-1]["value"]["id"] = "p4"
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    with pytest.raises(ValueError, match="body or contract differs"):
+        _prepare(adapt_function(), mutated)
+
+
+def test_missing_archived_obligation_is_refused(monkeypatch):
+    original = json.loads(frozen_archive())
+    original["programs"][0]["obligations"] = [
+        item for item in original["programs"][0]["obligations"]
+        if item["id"] != "loop0.variant_nonnegative"
+    ]
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    with pytest.raises(ValueError, match="obligations differ"):
+        _prepare(adapt_function(), mutated)
+
+
+def test_changed_archived_witness_fails_its_own_condition(monkeypatch, checker):
+    executable, cwd = checker
+    original = json.loads(frozen_archive())
+    for item in original["programs"][0]["obligations"]:
+        if item["id"] == "loop0.variant_nonnegative":
+            item["proof"] = {"tag": "hyp_ref", "binder": "missing"}
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    rows = _audit_adapt(adapt_function(), mutated, checker=executable, cwd=cwd)
+    status = {name: detail for name, detail, _ in rows}
+    assert status["loop0.variant_nonnegative"] != "verified"
+    assert "missing" in status["loop0.variant_nonnegative"]
+
+
+def test_unrelated_archive_is_refused():
+    with pytest.raises(ValueError, match="archive differs"):
+        _prepare(adapt_function(), frozen_archive() + b"\n")
+
+
+def test_public_replay_does_not_claim_partial_success(checker):
+    executable, cwd = checker
+    with pytest.raises(Exception) as caught:
+        _replay_adapt(adapt_function(), frozen_archive(), checker=executable, cwd=cwd)
+    assert "loop0.preserve" in str(caught.value)
