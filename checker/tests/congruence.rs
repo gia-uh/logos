@@ -239,6 +239,42 @@ fn a_zero_postulate_indexed_variant_is_verified_strictly() {
 }
 
 #[test]
+fn an_unused_index_argument_is_verified_like_stock() {
+    // The target type applies `K : Nat -> U0`, which erases its argument. The
+    // witness applies the same `K` to an exponential `h16 zero`. The stock
+    // checker reduces the outer `K` and never unfolds the argument; the
+    // speculative attempt must reach its fuel cap and fall through instead of
+    // spending the global budget on the argument.
+    let artifact = fixture("unused-index-16");
+    for strict in [false, true] {
+        let (code, judgment) = run(&artifact, strict);
+        assert_eq!(code, 0, "strict={strict}: {judgment}");
+        assert_eq!(judgment["status"], "verified");
+        assert_eq!(judgment["target"], "result");
+        assert_eq!(judgment["assumptions"], json!([]));
+    }
+}
+
+#[test]
+fn an_ill_typed_unused_index_variant_is_rejected() {
+    let mut artifact = fixture("unused-index-16");
+    artifact["declarations"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["type"] = pi(global("Nat"), global("Nat"));
+    let (code, judgment) = run(&artifact, false);
+    assert_eq!(code, 1, "{judgment}");
+    assert!(
+        judgment["error"]
+            .as_str()
+            .unwrap()
+            .contains("type mismatch"),
+        "{judgment}"
+    );
+}
+
+#[test]
 fn a_beta_equal_witness_is_verified() {
     let mut artifact = dissim(12);
     let nat = global("Nat");

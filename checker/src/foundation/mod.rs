@@ -31,13 +31,42 @@ const MAX_REDUCTION_DEPTH: usize = 128;
 // family; see the design note attached to the pull request.
 const CONGRUENCE_PAIR_LIMIT: usize = 24;
 const CONGRUENCE_HEIGHT_LIMIT: u16 = 8;
+// Fuel for the whole speculative attempt, including every `whnf`,
+// `instantiate` and nested conversion it calls. When the fuel runs out the
+// attempt is abandoned and the stock path runs; the ticks it already spent
+// remain charged to the shared budget. 64 is enough for every named gain and
+// keeps the near-bound graph family below the limit; a nested comparison such
+// as the unused-index family reaches the cap and falls through instead of
+// spending the global budget.
+const CONGRUENCE_FUEL_LIMIT: usize = 64;
+const CONGRUENCE_FUEL_EXHAUSTED: &str = "congruence fuel exhausted";
 
-struct Budget(Cell<usize>);
+struct Budget {
+    remaining: Cell<usize>,
+    speculation: Cell<Option<usize>>,
+}
 
 impl Budget {
+    fn new(work: usize) -> Self {
+        Self {
+            remaining: Cell::new(work),
+            speculation: Cell::new(None),
+        }
+    }
+
     fn tick(&self) -> Result<()> {
-        let remaining = self.0.get().checked_sub(1).ok_or("work limit exceeded")?;
-        self.0.set(remaining);
+        if let Some(fuel) = self.speculation.get() {
+            if fuel == 0 {
+                return Err(CONGRUENCE_FUEL_EXHAUSTED.into());
+            }
+            self.speculation.set(Some(fuel - 1));
+        }
+        let remaining = self
+            .remaining
+            .get()
+            .checked_sub(1)
+            .ok_or("work limit exceeded")?;
+        self.remaining.set(remaining);
         Ok(())
     }
 }
@@ -104,9 +133,20 @@ impl Kernel {
             return Err("conversion depth limit exceeded".into());
         }
         if left.height().max(right.height()) <= CONGRUENCE_HEIGHT_LIMIT {
+            let started = self.budget.speculation.get().is_none();
+            if started {
+                self.budget.speculation.set(Some(CONGRUENCE_FUEL_LIMIT));
+            }
             let mut budget = CONGRUENCE_PAIR_LIMIT;
-            if self.congruent(left, right, depth, &mut budget)? {
-                return Ok(true);
+            let attempt = self.congruent(left, right, depth, &mut budget);
+            if started {
+                self.budget.speculation.set(None);
+            }
+            match attempt {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) if started && error == CONGRUENCE_FUEL_EXHAUSTED => {}
+                Err(error) => return Err(error),
             }
         }
         self.convert_stock(left, right, depth)
@@ -321,7 +361,7 @@ pub(crate) fn verify(bytes: &[u8], strict: bool) -> Result<Judgment> {
     }
     let mut kernel = Kernel {
         globals: BTreeMap::new(),
-        budget: Budget(Cell::new(MAX_WORK)),
+        budget: Budget::new(MAX_WORK),
     };
     for (position, declaration) in artifact.declarations.into_iter().enumerate() {
         use Declaration::*;
@@ -376,12 +416,12 @@ mod tests {
     fn kernel(work: usize) -> Kernel {
         Kernel {
             globals: BTreeMap::new(),
-            budget: Budget(Cell::new(work)),
+            budget: Budget::new(work),
         }
     }
 
     fn spent(kernel: &Kernel, work: usize) -> usize {
-        work - kernel.budget.0.get()
+        work - kernel.budget.remaining.get()
     }
 
     // `size` nodes: `f (f (... f))`, every leaf the same global.
@@ -586,5 +626,32 @@ mod tests {
         let right = app(Term::global("loop"), Term::global("zero"));
         assert!(kernel.convert(&left, &right, 0).unwrap());
         assert!(spent(&kernel, 100) < 10);
+    }
+
+    #[test]
+    fn congruence_bounds_the_whole_speculative_computation() {
+        let mut kernel = kernel(1_000);
+        let nat = Term::global("Nat");
+        // A lambda that erases its argument, and a global whose unfolding
+        // grows without a normal form. The argument pair must not run the
+        // unbounded stock comparison inside the speculative attempt.
+        let erase = Term::new(Node::Lambda {
+            domain: nat.clone(),
+            body: nat.clone(),
+        })
+        .unwrap();
+        transparent(
+            &mut kernel,
+            "loop",
+            nat,
+            app(Term::global("loop"), Term::global("zero")),
+        );
+        let left = app(erase.clone(), Term::global("loop"));
+        let right = app(erase, Term::global("zero"));
+        assert!(kernel.convert(&left, &right, 0).unwrap());
+        // The attempt spent its fuel and was abandoned; the stock path then
+        // erased the argument. Everything remains charged.
+        assert!(spent(&kernel, 1_000) >= CONGRUENCE_FUEL_LIMIT);
+        assert!(spent(&kernel, 1_000) < CONGRUENCE_FUEL_LIMIT + 100);
     }
 }
