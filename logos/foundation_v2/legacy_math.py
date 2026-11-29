@@ -124,6 +124,7 @@ def _prepare_logic(translator, reference):
 
 
 def require(translator, name):
+    translator.provider_roots.add(name)
     if name in translator.required_math_names:
         return w.global_(name)
     try:

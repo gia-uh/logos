@@ -105,7 +105,7 @@ def test_wrong_mixed_magnitude_conclusion_is_rejected(tmp_path):
         _MAGNITUDE, lambda z: _arrow(
             _accept_le(_magnitude_compare(x, y)),
             _arrow(_accept_lt(_magnitude_compare(y, z)),
-                   _accept_lt(_magnitude_compare(x, x))),
+                   _accept_lt(_magnitude_compare(x, y))),
         ))))
     assert mutated["type"] != original["type"]
     artifact = [item for item in declarations if item["id"] != "Magnitude.leLtTrans"] + [mutated]
