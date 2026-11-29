@@ -413,6 +413,48 @@ def _closed_equality(translator, name, formals, translated, claim, level, scope)
     return Proof(translator._refl(witness), claim, level)
 
 
+def _diagonal_le_total(translator, name, formals, translated, claim, level, scope):
+    """Elaborate ``le_total(x, x)`` through the checked ``le_refl`` theorem.
+
+    Only structurally identical, well-typed integer operands take this route.
+    The result is the actual disjunction built with ``Or.left``; the caller
+    still elaborates the rest of the original proof.
+    """
+    if name != "le_total" or len(formals) != 2 or len(translated) != 2:
+        return None
+    if any(formal["sort"] != "int" for formal in formals):
+        return None
+    integer, _ = translator.sort("int", scope)
+    left, right = translated
+    if left.type != integer or right.type != integer or left.term != right.term:
+        return None
+    head, arguments = _spine(claim)
+    parts = head["id"].split(".") if head["tag"] == "global" else ()
+    if parts[:2] != ["logic", "Or"] or len(parts) != 4 or len(arguments) != 2:
+        return None
+    try:
+        left_level, right_level = int(parts[2]), int(parts[3])
+    except ValueError:
+        return None
+    if arguments[0] != arguments[1]:
+        return None
+    relation, values = _spine(arguments[0])
+    if relation != w.global_("Int.le") or len(values) != 2 or values[0] != values[1]:
+        return None
+    if values[0] != left.term:
+        return None
+    provider = require(translator, "le_refl")
+    if translator.declarations["le_refl"]["kind"] != "theorem":
+        raise TranslationError("no checked native theorem for legacy law 'le_refl'")
+    family = translator.logic.pair(left_level, right_level, sum_=True)
+    if w.app(family, arguments[0], arguments[1]) != claim:
+        return None
+    reflexive = w.app(provider, left.term)
+    term = w.app(translator.logic.constructor(family, "left"),
+                 arguments[0], arguments[1], reflexive)
+    return Proof(term, claim, level)
+
+
 def _law(translator, node, scope):
     name = node["id"]
     if name in {"seq_empty_len", "seq_singleton_len", "seq_singleton_at"}:
@@ -434,6 +476,10 @@ def _law(translator, node, scope):
     closed = _closed_equality(translator, name, formals, translated, claim, level, scope)
     if closed is not None:
         return closed
+    diagonal = _diagonal_le_total(translator, name, formals, translated,
+                                  claim, level, scope)
+    if diagonal is not None:
+        return diagonal
     provider_name = name
     if name == "not_lt_le" and _is_zero(node["args"][1]):
         provider_name = "not_lt_zero_le"
