@@ -641,6 +641,22 @@ def test_compact_addition_agrees_with_successor_at_one(tmp_path):
     _replay(tmp_path, declarations[:-1], declarations[-1])
 
 
+@pytest.mark.parametrize("identifier", ["Int.classifyAddendView", "Int.addGeneralOneLeft"])
+def test_signed_addend_view_and_one_left(tmp_path, identifier):
+    from logos.foundation_v2.arithmetic_addition import _addition_declarations
+    from logos.foundation_v2.arithmetic_induction import _magnitude_induction_declarations
+    from logos.foundation_v2.arithmetic_ring_laws_add import _add_comm_declarations
+    from logos.foundation_v2.arithmetic_ring_laws_add_view import _view_declarations
+    from logos.foundation_v2.arithmetic_step import _step_declarations
+
+    declarations = _required_declarations(
+        _logic_fixture() + _arithmetic_declarations() + _addition_declarations()
+        + _magnitude_induction_declarations() + _step_declarations()
+        + _add_comm_declarations() + _view_declarations(), [identifier],
+    )
+    _replay(tmp_path, declarations[:-1], declarations[-1])
+
+
 def test_computational_strict_inequality(tmp_path):
     declarations = _required_declarations(
         _logic_fixture() + _arithmetic_declarations() + _order_declarations()
