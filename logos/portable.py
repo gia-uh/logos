@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hashlib import sha256
+import importlib
 import json
 import os
 from pathlib import Path
@@ -708,20 +709,36 @@ def _foundation_bytes(artifact, data):
     return artifact, data
 
 
+_LEGACY_PROGRAM_IMPORTERS = {
+    "first_or_zero": ("logos.foundation_v2.program_first_or_zero", "_replay_first_or_zero"),
+    "adapt": ("logos.foundation_v2.program_adapt", "_replay_adapt"),
+}
+
+
 def _verify_legacy_program(artifact, source):
-    if getattr(source, "__logos_function__", None) is None or getattr(source, "__name__", None) != "first_or_zero":
+    name = getattr(source, "__name__", None)
+    route = _LEGACY_PROGRAM_IMPORTERS.get(name)
+    if route is None:
         raise LogosProofError("no checked legacy program importer for this source function")
+    module_name, replay_name = route
     try:
-        from logos.foundation_v2.program_first_or_zero import _replay_first_or_zero
+        module = importlib.import_module(module_name)
     except ModuleNotFoundError as error:
-        if error.name != "logos.foundation_v2.program_first_or_zero":
+        if error.name != module_name:
             raise
         raise LogosProofError("checked legacy program import provider is unavailable") from error
+    from logos.proofs import ProofSearchError
+
     try:
-        checked = _replay_first_or_zero(source, artifact, checker=Path(_checker_executable()),
-                                        cwd=Path.cwd())
+        checked = getattr(module, replay_name)(
+            source, artifact, checker=Path(_checker_executable()), cwd=Path.cwd(),
+        )
+    except ProofSearchError as error:
+        raise LogosProofError(f"could not replay source-bound legacy program: {error}") from error
     except (OSError, TypeError, ValueError) as error:
         raise LogosProofError(f"could not replay source-bound legacy program: {error}") from error
+    if isinstance(checked, ProofReceipt):
+        return checked
     return ProofReceipt(checked.artifact, checked.artifact_sha256)
 
 
