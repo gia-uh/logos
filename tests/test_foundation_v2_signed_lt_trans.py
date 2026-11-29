@@ -172,7 +172,12 @@ def test_historical_transitivity_through_the_authoring_path(tmp_path, monkeypatc
     target = next(item for item in emitted["declarations"] if item["id"] == emitted["target"])
     # The reuse keeps the legacy implication syntax; it must not swap in the
     # provider's Pi type, which would silently change the target.
-    assert "logic.Implies.0.0" in json.dumps(target["type"])
+    type_ = target["type"]
+    for _ in range(3):
+        assert type_["tag"] == "pi"
+        type_ = type_["body"]
+    assert type_["tag"] == "app"
+    assert type_["function"]["function"]["id"] == "logic.Implies.0.0"
     try:
         receipt = verify_artifact(raw, strict=True)
     except LogosProofError as error:
