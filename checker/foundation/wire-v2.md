@@ -103,6 +103,19 @@ errors). Limits include 1 MiB of v2 input, 4096 top-level declarations,
 depth, and 250,000 kernel work units. Emit compact certificates and handle
 resource rejection without treating it as verification.
 
+## Sharing and work accounting
+
+Within one verification the checker interns terms: two terms that are
+syntactically identical after typing share one canonical node, and comparing
+them by identity succeeds in zero logical work units. The 250,000-unit limit
+therefore bounds the kernel's syntactic work, not identity hits; an artifact
+whose conversion is settled entirely by shared identity consumes no work and
+is not stopped by the limit. A comparison between distinct nodes still pays
+the stock work, one tick per weak-head step and one per structural pair, so
+the limit remains enforced for every artifact that cannot be short-circuited.
+Sharing is verification-scoped and released when checking ends; no node is
+retained across artifacts.
+
 `logos-proof-v1` explicitly selects the historical checker and its legacy
 policy and result schema. Any unrecognized format is rejected. Failed v2
 checking never invokes legacy rules.

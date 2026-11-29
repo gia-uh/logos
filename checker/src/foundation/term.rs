@@ -1,11 +1,6 @@
 use super::{Budget, Result};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::{
-    cell::RefCell,
-    hash::{Hash, Hasher},
-    ops::Deref,
-    rc::Rc,
-};
+use std::{cell::RefCell, hash::Hasher, ops::Deref, rc::Rc};
 
 const MAX_HEIGHT: u16 = 128;
 
@@ -15,10 +10,12 @@ const MAX_HEIGHT: u16 = 128;
 //
 // Admission depends on tags and stable child IDs (each child's fixed slot),
 // never on addresses, so an artifact's hit pattern and work accounting repeat
-// exactly. Buckets are four-way and a lookup examines at most SHARING_WAYS
-// slots, so adversarial collisions cannot make one operation inspect more.
-// A full bucket keeps the stock path instead of evicting, because evicting
-// would invalidate the child IDs already held by parents.
+// exactly. The key encoding uses explicit widths and little-endian order, so it
+// is the same on every target; bucket indices take only low hash bits, so they
+// do not depend on pointer width. Buckets are four-way and a lookup examines at
+// most SHARING_WAYS slots, so adversarial collisions cannot make one operation
+// inspect more. A full bucket keeps the stock path instead of evicting, because
+// evicting would invalidate the child IDs already held by parents.
 const SHARING_BUCKETS: usize = 1 << 12;
 const SHARING_WAYS: usize = 4;
 const SHARING_SLOTS: usize = SHARING_BUCKETS * SHARING_WAYS;
@@ -49,6 +46,25 @@ impl Fnv {
     fn new() -> Self {
         Self(0xcbf2_9ce4_8422_2325)
     }
+
+    // Payloads are written with an explicit width and little-endian order, so
+    // the byte stream is identical on any target. Tags are single bytes in the
+    // fixed order below.
+    fn byte(&mut self, value: u8) {
+        self.write(&[value]);
+    }
+
+    fn bytes(&mut self, value: &[u8]) {
+        self.write(value);
+    }
+
+    fn u32_le(&mut self, value: u32) {
+        self.write(&value.to_le_bytes());
+    }
+
+    fn u64_le(&mut self, value: u64) {
+        self.write(&value.to_le_bytes());
+    }
 }
 
 impl Hasher for Fnv {
@@ -69,8 +85,10 @@ fn hash_node(node: &Node) -> Option<u64> {
     let mut hash = Fnv::new();
     match node {
         Var { index } => {
-            0u8.hash(&mut hash);
-            (*index as u64).hash(&mut hash);
+            // A var index is a fixed 64-bit little-endian key, independent of
+            // pointer width and native endianness.
+            hash.byte(0);
+            hash.u64_le(*index as u64);
         }
         Global { id } => {
             // A long identifier is copied on every construction, so sharing it
@@ -78,23 +96,26 @@ fn hash_node(node: &Node) -> Option<u64> {
             if id.len() > MAX_SHARED_ID {
                 return None;
             }
-            1u8.hash(&mut hash);
-            id.hash(&mut hash);
+            hash.byte(1);
+            hash.bytes(id.as_bytes());
+            // The standard str hash ends the bytes with 0xff; keep that exact
+            // terminator so an identifier cannot collide with a longer one.
+            hash.byte(0xff);
         }
         Universe { level } => {
-            2u8.hash(&mut hash);
-            level.hash(&mut hash);
+            hash.byte(2);
+            hash.u32_le(*level);
         }
         Pi { domain, body } => {
-            3u8.hash(&mut hash);
+            hash.byte(3);
             hash_children(&mut hash, domain, body)?;
         }
         Lambda { domain, body } => {
-            4u8.hash(&mut hash);
+            hash.byte(4);
             hash_children(&mut hash, domain, body)?;
         }
         App { function, argument } => {
-            5u8.hash(&mut hash);
+            hash.byte(5);
             hash_children(&mut hash, function, argument)?;
         }
     }
@@ -104,8 +125,9 @@ fn hash_node(node: &Node) -> Option<u64> {
 fn hash_children(hash: &mut Fnv, first: &Term, second: &Term) -> Option<()> {
     // Without a canonical child ID there is no stable key, so the compound is
     // not admitted: its own ID stays absent too, and sharing stays exact.
-    first.interned_id()?.hash(hash);
-    second.interned_id()?.hash(hash);
+    // Each slot is a fixed 32-bit little-endian key.
+    hash.u32_le(first.interned_id()?);
+    hash.u32_le(second.interned_id()?);
     Some(())
 }
 
@@ -148,7 +170,9 @@ impl Interner {
         let Some(hash) = hash_node(&node) else {
             return Term::fresh(node, height);
         };
-        let base = ((hash as usize) & (SHARING_BUCKETS - 1)) * SHARING_WAYS;
+        // Mask in u64 before narrowing: the bucket uses only the low bits of
+        // the 64-bit hash, so the index cannot depend on pointer width.
+        let base = ((hash & (SHARING_BUCKETS as u64 - 1)) as usize) * SHARING_WAYS;
         let mut free = None;
         for way in 0..SHARING_WAYS {
             #[cfg(test)]
@@ -388,7 +412,77 @@ mod tests {
     }
 
     fn bucket_of(node: &Node) -> usize {
-        (hash_node(node).unwrap() as usize) & (SHARING_BUCKETS - 1)
+        (hash_node(node).unwrap() & (SHARING_BUCKETS as u64 - 1)) as usize
+    }
+
+    #[test]
+    fn hash_keys_are_pinned_to_fixed_little_endian_bytes() {
+        // These constants are the exact FNV-1a stream the checker admitted
+        // before the encoding was made explicit. A change here changes which
+        // terms share, so the vector is deliberately fixed.
+        assert_eq!(
+            hash_node(&Node::Var { index: 0 }),
+            Some(0xe604_823a_2490_29bf)
+        );
+        assert_eq!(
+            hash_node(&Node::Var { index: 7 }),
+            Some(0x0d29_10fa_d805_22d8)
+        );
+        assert_eq!(
+            hash_node(&Node::Var { index: 4096 }),
+            Some(0x3b2c_3adf_41cd_576f)
+        );
+        assert_eq!(
+            hash_node(&Node::Universe { level: 3 }),
+            Some(0x9e14_c236_7600_7aa6)
+        );
+        assert_eq!(
+            hash_node(&Node::Global { id: "x".into() }),
+            Some(0xd12b_0e18_6799_e1d9)
+        );
+        assert_eq!(
+            hash_node(&Node::Global {
+                id: "scoped".into()
+            }),
+            Some(0xe920_d01c_21f7_4da1)
+        );
+        assert_eq!(
+            hash_node(&Node::Global {
+                id: "x".repeat(MAX_SHARED_ID + 1)
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn compound_hash_keys_use_fixed_width_child_slots() {
+        let mut inter = Interner::new();
+        let first = inter.intern(Node::Var { index: 0 }, 1);
+        let second = inter.intern(Node::Var { index: 1 }, 1);
+        // The slot IDs depend only on the 64-bit hash and the low-bit mask, so
+        // they are the same on 32- and 64-bit targets.
+        assert_eq!((first.id, second.id), (9980, 15992));
+        assert_eq!(
+            hash_node(&Node::App {
+                function: first.clone(),
+                argument: second.clone(),
+            }),
+            Some(0x9521_a361_1c64_afec)
+        );
+        assert_eq!(
+            hash_node(&Node::Pi {
+                domain: second.clone(),
+                body: first.clone(),
+            }),
+            Some(0x3238_ed66_b11f_b9e6)
+        );
+        assert_eq!(
+            hash_node(&Node::Lambda {
+                domain: first.clone(),
+                body: first,
+            }),
+            Some(0x8d76_022c_e567_5703)
+        );
     }
 
     #[test]
