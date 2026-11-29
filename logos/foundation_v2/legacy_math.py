@@ -581,6 +581,9 @@ def _linear(translator, node, scope):
     if goal["tag"] not in {"le", "lt"}:
         raise TranslationError("no checked native linear combination for this judgment")
     claim, level = translator.formula(goal, scope)
+    combined = _linear_addition(translator, goal, scope, coefficients, premises, claim, level)
+    if combined is not None:
+        return combined
     if len(premises) > 1:
         return _order_chain(translator, premises, claim, level)
     proof, = premises
@@ -617,6 +620,73 @@ def _linear(translator, node, scope):
             return _linear_step(translator, goal, scope, coefficients[0]["binder"],
                                 {**goal, "right": arg}, "zero_le_add_one", arg)
     raise TranslationError("no checked native linear combination for this judgment")
+
+
+_NONNEGATIVE_COEFFICIENT = {"1", "+1", "1/1", "+1/1"}
+
+
+def _linear_addition(translator, goal, scope, coefficients, premises, claim, level):
+    """Prove ``0 <= x + y`` through the checked ``add_nonneg`` provider.
+
+    ``Int.add`` classifies only its right addend, so the cited premises must be
+    the non-negativity of the exact wire operands, in either citation order.
+    An operand the evidence does not cite is accepted only when it is a ground
+    literal the kernel itself proves non-negative.  Anything else, including a
+    negative coefficient, an unrelated binder, a negative slack or a different
+    target, leaves the node to the remaining linear paths.
+    """
+    if goal.get("tag") != "le" or not _is_zero(goal["left"]):
+        return None
+    addition = goal["right"]
+    if addition.get("tag") != "add" or len(coefficients) > 2:
+        return None
+    if any(term.get("coefficient") not in _NONNEGATIVE_COEFFICIENT for term in coefficients):
+        return None
+    integer, _ = translator.sort("int", scope)
+    operands = [translator.term(addition[key], scope) for key in ("left", "right")]
+    if any(operand.type != integer for operand in operands):
+        return None
+    zero = translator.term({"tag": "int", "value": "0"}, scope).term
+    le = require(translator, "Int.le")
+    cited = []
+    for premise in premises:
+        try:
+            kind, lower, upper = _comparison(translator, premise.type)
+        except TranslationError:
+            return None
+        if kind != "le" or lower != zero or upper not in [operand.term for operand in operands]:
+            return None
+        cited.append((upper, premise))
+    coverage = []
+    for operand in operands:
+        matches = [premise for upper, premise in cited if upper == operand.term]
+        if matches:
+            coverage.append(("cited", matches[0]))
+            continue
+        value = _wire_integer(operand.term)
+        if value is None or value < 0:
+            return None
+        coverage.append(("ground", operand.term))
+    evidence = []
+    for kind, item in coverage:
+        if kind == "ground":
+            ground = _literal_order_proof(translator, zero, item, False)
+            if ground is None:
+                return None
+            evidence.append(Proof(ground, w.app(le, zero, item), 0))
+        else:
+            evidence.append(item)
+    target = w.app(
+        le, zero,
+        w.app(require(translator, "Int.add"), operands[0].term, operands[1].term),
+    )
+    if claim != target:
+        return None
+    body = w.app(
+        require(translator, "add_nonneg"),
+        operands[0].term, operands[1].term, evidence[0].term, evidence[1].term,
+    )
+    return Proof(body, claim, level)
 
 
 def _linear_equality(translator, goal, scope, proof, sign):

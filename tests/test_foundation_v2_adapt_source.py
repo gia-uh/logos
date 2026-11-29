@@ -71,7 +71,7 @@ def test_archive_regenerates_the_exact_target_and_environment():
 
 
 def test_public_source_reaches_the_first_missing_obligation():
-    with pytest.raises(LogosProofError, match=r"loop0\.preserve: .*linear combination"):
+    with pytest.raises(LogosProofError, match=r"loop0\.exit: .*linear combination"):
         verify_artifact(frozen_archive(), strict=True, source=adapt_function())
 
 
@@ -90,17 +90,17 @@ def test_each_obligation_reports_its_own_first_missing_dependency(checker):
     ]
     status = {name: (detail, digest) for name, detail, digest in rows}
     for verified in (
-        "loop0.variant_nonnegative", "division0.nonzero", "division2.nonzero",
+        "loop0.preserve", "loop0.variant_nonnegative", "main",
+        "division0.nonzero", "division2.nonzero",
     ):
         assert status[verified][0] == "verified"
         assert status[verified][1] is not None
-    # mul_nonneg is a checked provider now; loop0.exit reaches the linear step.
+    # add_nonneg is a checked provider now; loop0.exit is the strict goal the
+    # non-strict law cannot close, and the division/equality gaps remain.
     assert status["loop0.exit"][0] == (
         "TranslationError: no checked native linear combination for the referenced premise"
     )
     assert "div_lt" in status["loop0.variant_decreases"][0]
-    assert "linear combination" in status["loop0.preserve"][0]
-    assert "single order chain" in status["main"][0]
     assert "integer order premises" in status["division1.nonzero"][0]
 
 
@@ -186,4 +186,65 @@ def test_public_replay_does_not_claim_partial_success(checker):
     executable, cwd = checker
     with pytest.raises(Exception) as caught:
         _replay_adapt(adapt_function(), frozen_archive(), checker=executable, cwd=cwd)
-    assert "loop0.preserve" in str(caught.value)
+    assert "loop0.exit" in str(caught.value)
+
+
+def _mutate_linear(node, mutate):
+    if isinstance(node, dict):
+        if node.get("tag") == "linear" and node.get("terms"):
+            mutate(node)
+            return 1
+        return sum(_mutate_linear(value, mutate) for value in node.values())
+    if isinstance(node, list):
+        return sum(_mutate_linear(value, mutate) for value in node)
+    return 0
+
+
+def _audit_mutated_preserve(monkeypatch, checker, mutate):
+    executable, cwd = checker
+    original = json.loads(frozen_archive())
+    changed = 0
+    for item in original["programs"][0]["obligations"]:
+        if item["id"] == "loop0.preserve":
+            changed = _mutate_linear(item["proof"], mutate)
+    assert changed == 1
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    rows = _audit_adapt(adapt_function(), mutated, checker=executable, cwd=cwd)
+    return {name: detail for name, detail, _ in rows}
+
+
+def test_negative_add_nonnegative_slack_is_refused(monkeypatch, checker):
+    def mutate(proof):
+        proof["conclusion"]["right"]["right"] = {"tag": "int", "value": "-36"}
+
+    status = _audit_mutated_preserve(monkeypatch, checker, mutate)
+    assert status["loop0.preserve"] != "verified"
+    assert "linear combination" in status["loop0.preserve"]
+
+
+def test_negative_add_nonnegative_coefficient_is_refused(monkeypatch, checker):
+    def mutate(proof):
+        proof["terms"][0]["coefficient"] = "-1"
+
+    status = _audit_mutated_preserve(monkeypatch, checker, mutate)
+    assert status["loop0.preserve"] != "verified"
+    assert "negative linear coefficients" in status["loop0.preserve"]
+
+
+def test_unrelated_binder_is_refused(monkeypatch, checker):
+    def mutate(proof):
+        proof["terms"][0]["binder"] = "a4"
+
+    status = _audit_mutated_preserve(monkeypatch, checker, mutate)
+    assert status["loop0.preserve"] != "verified"
+    assert "linear combination" in status["loop0.preserve"]
+
+
+def test_unmatched_operand_and_false_target_are_refused(monkeypatch, checker):
+    def mutate(proof):
+        proof["conclusion"]["right"]["right"] = {"tag": "bound", "index": 0}
+
+    status = _audit_mutated_preserve(monkeypatch, checker, mutate)
+    assert status["loop0.preserve"] != "verified"
+    assert "linear combination" in status["loop0.preserve"]
