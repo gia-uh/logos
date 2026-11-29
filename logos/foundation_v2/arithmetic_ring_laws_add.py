@@ -120,6 +120,38 @@ def _add_general_zero_right():
     )
 
 
+def _carry_rewrite():
+    """Share the ``succ (pred high) = positive high`` rewrite across carry digits.
+
+    ``pred (1 - positive (more d high))`` normalizes, for ``d >= 2``, to
+    ``negSucc (succ (join (d-2) (succ (pred high))))``.  Transporting
+    ``Positive.succPred high`` once here, with the digit abstract, lets every
+    carry branch apply one checked theorem instead of building its own transport.
+    """
+    def join(d, value):
+        return _app("Magnitude.joinDigit", d, value)
+
+    def left(d, high):
+        return _negsucc(_mag_succ(join(d, _mag_succ(_app("Positive.pred", high)))))
+
+    def claim(d, high):
+        return _eq(_INT, left(d, high), _negsucc(_mag_succ(join(d, _positive(high)))))
+
+    def proof(d, high):
+        succ_pred = _mag_succ(_app("Positive.pred", high))
+        return _transport(
+            _MAGNITUDE, succ_pred, _positive(high), _app("Positive.succPred", high),
+            lambda n: _eq(_INT, left(d, high), _negsucc(_mag_succ(join(d, n)))),
+            _refl(_INT, left(d, high)),
+        )
+
+    return _theorem(
+        "Int.carryRewrite",
+        _pi(_DIGIT, lambda d: _pi(_POSITIVE, lambda high: claim(d, high))),
+        _lambda(_DIGIT, lambda d: _lambda(_POSITIVE, lambda high: proof(d, high))),
+    )
+
+
 def _pred_one_difference_step(d, high):
     """``pred (1 - positive (more d high)) = succ (negSucc (positive (more d high)))``."""
     pred_high = _app("Positive.pred", high)
@@ -148,13 +180,7 @@ def _pred_one_difference_step(d, high):
         )
         return _trans(_negsucc(before), _negsucc(middle), _negsucc(after), first, second)
     low = d - 2
-    before = _mag_succ(_join(low, succ_pred))
-    after = _mag_succ(_join(low, _positive(high)))
-    return _transport(
-        _MAGNITUDE, succ_pred, _positive(high), _app("Positive.succPred", high),
-        lambda n: _eq(_INT, _negsucc(before), _negsucc(_mag_succ(_join(low, n)))),
-        _refl(_INT, _negsucc(before)),
-    )
+    return _app("Int.carryRewrite", _digit(low), high)
 
 
 def _pred_one_difference():
@@ -246,14 +272,14 @@ def _equation_term(a, b):
         return _trans(
             _app(add, a, _ZERO), a, _app(general, a, _ZERO),
             _app("add_zero", a),
-            _app("eq_symm", _app(general, a, _ZERO), a, _zero_right_term(a)),
+            _app("eq_symm", _app(general, a, _ZERO), a, _app("Int.addGeneralZeroRight", a)),
         )
 
     def one_case():
         return _trans(
             _app(add, a, one), _succ(a), _app(general, a, one),
             _refl(_INT, _succ(a)),
-            _app("eq_symm", _app(general, a, one), _succ(a), _one_right_term(a)),
+            _app("eq_symm", _app(general, a, one), _succ(a), _app("Int.addGeneralOneRight", a)),
         )
 
     def nonnegative(m):
@@ -314,11 +340,11 @@ def _add_comm():
     def proof(a, b):
         left = _trans(
             _app(add, a, b), _app(general, a, b), _app(general, b, a),
-            _equation_term(a, b), _app("Int.addGeneralComm", a, b),
+            _app("Int.addEquation", a, b), _app("Int.addGeneralComm", a, b),
         )
         return _trans(
             _app(add, a, b), _app(general, b, a), _app(add, b, a), left,
-            _app("eq_symm", _app(add, b, a), _app(general, b, a), _equation_term(b, a)),
+            _app("eq_symm", _app(add, b, a), _app(general, b, a), _app("Int.addEquation", b, a)),
         )
 
     return _theorem(
@@ -330,6 +356,7 @@ def _add_comm():
 
 def _add_comm_declarations():
     return [
+        _carry_rewrite(),
         _pred_neg_nonnegative(), _add_general_zero_left(), _add_general_zero_right(),
         _pred_one_difference(), _add_general_one_right(), _add_general_equation(), _add_comm(),
     ]
