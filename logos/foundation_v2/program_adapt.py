@@ -169,12 +169,14 @@ def _elaborate(name, goal, source_ref, archived):
         return _elaborate_program_input(
             _program_obligation_input(name, goal), source_ref,
         )
-    from .program_evidence import _program_translator
+    from .program_evidence import _program_translator, _used_evidence
 
     bundle = json.loads(artifact_bytes(
         name, goal, statement_declarations(goal), Refl(Lit(0)),
     ))
-    bundle["proof"] = archived[name]
+    # Local facts the replayed body never cites are dead weight in the native
+    # artifact; dropping them cannot justify anything the body uses.
+    bundle["proof"] = _used_evidence(archived[name])
     native = _program_translator().translate(bundle, program_ref=source_ref)
     output = json.loads(native)
     selected = next(item for item in output["declarations"] if item["id"] == output["target"])

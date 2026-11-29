@@ -93,8 +93,9 @@ def test_each_obligation_reports_its_own_first_missing_dependency(checker):
     ]
     status = {name: (detail, digest) for name, detail, digest in rows}
     for verified in (
-        "loop0.preserve", "loop0.variant_nonnegative", "main",
-        "division0.nonzero", "division1.nonzero", "division2.nonzero",
+        "loop0.preserve", "loop0.variant_nonnegative",
+        "loop0.variant_decreases", "main", "division0.nonzero",
+        "division1.nonzero", "division2.nonzero",
     ):
         assert status[verified][0] == "verified"
         assert status[verified][1] is not None
@@ -102,7 +103,7 @@ def test_each_obligation_reports_its_own_first_missing_dependency(checker):
     # law.  Its combined native artifact reaches the installed checker's global
     # work budget (250,000 units) before the target is checked.
     assert "work limit exceeded" in status["loop0.exit"][0]
-    assert "div_lt" in status["loop0.variant_decreases"][0]
+    assert status["loop0.variant_decreases"][0] == "verified"
 
 
 def test_source_copy_with_the_same_bytes_is_accepted(tmp_path):
@@ -350,3 +351,79 @@ def test_division1_zero_offset_is_refused():
     goal, source_ref, archived = _mutated_division1_goal(mutate)
     with pytest.raises(Exception):
         _elaborate("division1.nonzero", goal, source_ref, archived)
+
+
+def _find_div_lt_application(node):
+    if isinstance(node, dict):
+        if node.get("tag") == "implies_elim":
+            inner = node.get("implication", {})
+            if inner.get("tag") == "implies_elim" and inner.get("implication", {}).get("id") == "div_lt":
+                return node
+        for value in node.values():
+            found = _find_div_lt_application(value)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = _find_div_lt_application(value)
+            if found is not None:
+                return found
+    return None
+
+
+def _audit_mutated_variant(monkeypatch, checker, mutate):
+    executable, cwd = checker
+    original = json.loads(frozen_archive())
+    for item in original["programs"][0]["obligations"]:
+        if item["id"] == "loop0.variant_decreases":
+            mutate(item["proof"])
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    rows = _audit_adapt(adapt_function(), mutated, checker=executable, cwd=cwd)
+    return {name: detail for name, detail, _ in rows}
+
+
+def test_variant_decreases_requires_the_div_lt_guard(monkeypatch, checker):
+    def mutate(proof):
+        node = _find_div_lt_application(proof)
+        assert node is not None
+        applied = node["implication"]
+        node.clear()
+        node.update(applied)
+
+    status = _audit_mutated_variant(monkeypatch, checker, mutate)
+    assert status["loop0.variant_decreases"] != "verified"
+    assert "type mismatch" in status["loop0.variant_decreases"]
+
+
+def test_variant_decreases_requires_the_div_lt_witness(monkeypatch, checker):
+    def mutate(proof):
+        node = _find_div_lt_application(proof)
+        assert node is not None
+        node["implication"]["premise"]["terms"][0]["binder"] = "a3"
+
+    status = _audit_mutated_variant(monkeypatch, checker, mutate)
+    assert status["loop0.variant_decreases"] != "verified"
+    assert "linear combination" in status["loop0.variant_decreases"]
+
+
+def test_variant_decreases_refuses_a_different_divisor(monkeypatch, checker):
+    def mutate(proof):
+        node = _find_div_lt_application(proof)
+        assert node is not None
+        node["implication"]["implication"]["args"][1]["value"] = "1"
+
+    status = _audit_mutated_variant(monkeypatch, checker, mutate)
+    assert status["loop0.variant_decreases"] != "verified"
+    assert "div_lt" in status["loop0.variant_decreases"]
+
+
+def test_variant_decreases_refuses_a_wrong_guard_literal(monkeypatch, checker):
+    def mutate(proof):
+        node = _find_div_lt_application(proof)
+        assert node is not None
+        node["premise"]["conclusion"]["right"]["value"] = "1"
+
+    status = _audit_mutated_variant(monkeypatch, checker, mutate)
+    assert status["loop0.variant_decreases"] != "verified"
+    assert "type mismatch" in status["loop0.variant_decreases"]
