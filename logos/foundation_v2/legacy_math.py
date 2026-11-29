@@ -577,10 +577,17 @@ def _linear(translator, node, scope):
     if -1 in signs:
         raise TranslationError("negative linear coefficients require checked equality evidence")
     if goal["tag"] == "false":
+        contradiction = _linear_positive_contradiction(translator, premises, scope)
+        if contradiction is not None:
+            return contradiction
         return _order_contradiction(translator, premises, scope)
     if goal["tag"] not in {"le", "lt"}:
         raise TranslationError("no checked native linear combination for this judgment")
     claim, level = translator.formula(goal, scope)
+    if goal["tag"] == "lt":
+        positive = _linear_positive(translator, goal, scope, coefficients, premises, claim, level)
+        if positive is not None:
+            return positive
     combined = _linear_addition(translator, goal, scope, coefficients, premises, claim, level)
     if combined is not None:
         return combined
@@ -687,6 +694,107 @@ def _linear_addition(translator, goal, scope, coefficients, premises, claim, lev
         operands[0].term, operands[1].term, evidence[0].term, evidence[1].term,
     )
     return Proof(body, claim, level)
+
+
+def _ensure_positive_addend(translator, value):
+    """Install the checked ``0 < a + value`` theorem for one ground literal."""
+    from .arithmetic_addition import _positive_addend_declarations
+
+    declarations = _positive_addend_declarations(value)
+    referenced = set()
+    for declaration in declarations:
+        referenced.update(_globals(declaration))
+    for name in sorted(referenced):
+        try:
+            require(translator, name)
+        except TranslationError:
+            pass
+    for declaration in declarations:
+        translator.add(declaration)
+    return declarations[-1]["id"]
+
+
+def _linear_positive(translator, goal, scope, coefficients, premises, claim, level):
+    """Prove ``0 < x + k`` from ``0 <= x`` for a positive ground literal ``k``."""
+    if len(coefficients) != 1 or len(premises) != 1:
+        return None
+    if coefficients[0].get("coefficient") not in _NONNEGATIVE_COEFFICIENT:
+        return None
+    if not _is_zero(goal.get("left", {})):
+        return None
+    addition = goal.get("right", {})
+    if addition.get("tag") != "add":
+        return None
+    integer, _ = translator.sort("int", scope)
+    zero = translator.term({"tag": "int", "value": "0"}, scope).term
+    right = translator.term(addition["right"], scope)
+    value = _wire_integer(right.term)
+    if value is None or value <= 0:
+        return None
+    left = translator.term(addition["left"], scope)
+    if left.type != integer:
+        return None
+    try:
+        kind, lower, upper = _comparison(translator, premises[0].type)
+    except TranslationError:
+        return None
+    if kind != "le" or lower != zero or upper != left.term:
+        return None
+    target = w.app(
+        require(translator, "Int.lt"), zero,
+        w.app(require(translator, "Int.add"), left.term, right.term),
+    )
+    if claim != target:
+        return None
+    name = _ensure_positive_addend(translator, value)
+    body = w.app(w.global_(name), left.term, premises[0].term)
+    return Proof(body, claim, level)
+
+
+def _linear_positive_contradiction(translator, premises, scope):
+    """Refute ``0 = x + k`` from ``0 <= x`` for a positive ground literal ``k``."""
+    if len(premises) != 2:
+        return None
+    integer, _ = translator.sort("int", scope)
+    zero = translator.term({"tag": "int", "value": "0"}, scope).term
+    order = equality = None
+    for premise in premises:
+        try:
+            kind, lower, upper = _comparison(translator, premise.type)
+        except TranslationError:
+            if equality is not None:
+                return None
+            equality = premise
+            continue
+        if order is not None:
+            return None
+        order = (kind, lower, upper, premise)
+    if order is None or equality is None:
+        return None
+    kind, lower, upper, order_proof = order
+    if kind != "le" or lower != zero:
+        return None
+    try:
+        left, right = translator._eq_parts(equality)
+    except TranslationError:
+        return None
+    if left.type != integer or right != zero:
+        return None
+    head, arguments = _spine(left.term)
+    if head != w.global_("Int.add") or len(arguments) != 2:
+        return None
+    value = _wire_integer(arguments[1])
+    if value is None or value <= 0 or upper != arguments[0]:
+        return None
+    name = _ensure_positive_addend(translator, value)
+    positive = w.app(w.global_(name), arguments[0], order_proof.term)
+    predicate = w.app(require(translator, "Int.lt"), w.lift(zero), w.var(0))
+    transported = translator.logic.transport(
+        integer, 0, left.term, zero, equality.term, predicate, positive, 0,
+    )
+    false = translator.logic.false()
+    body = w.app(require(translator, "lt_irrefl"), zero, transported)
+    return Proof(body, false, 0)
 
 
 def _linear_equality(translator, goal, scope, proof, sign):

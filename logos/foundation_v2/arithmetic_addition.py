@@ -21,9 +21,9 @@ selects, so the zero case is the premise itself, the one case is
 
 from .arithmetic import _INT, _app, _arrow, _global, _inductive, _lambda, _pi, _theorem
 from .arithmetic_compact import (
-    _ADD_GENERAL, _ADD_KIND, _ADD_ONE, _ADD_ZERO, _DIGIT, _MAGNITUDE, _POSITIVE,
-    _curried_definition, _digit, _int_literal, _keep_left, _magnitude_literal, _positive,
-    _positive_induct, _positive_literal,
+    _ADD_GENERAL, _ADD_KIND, _ADD_ONE, _ADD_ZERO, _DIGIT, _DIGIT_RESULT, _MAGNITUDE,
+    _POSITIVE, _curried_definition, _digit, _int_literal, _keep_left, _magnitude_literal,
+    _positive, _positive_induct, _positive_literal,
 )
 from .arithmetic_induction import _eq, _refl, _transport
 
@@ -285,6 +285,214 @@ def _add_nonneg():
     )
 
 
+def _lt_zero(value):
+    return _app("Int.lt", _int_literal(0), value)
+
+
+def _join_digit(digit, value):
+    return _app("Magnitude.joinDigit", digit, value)
+
+
+def _digit_add_result(result, left, right, high):
+    """``Magnitude.addLow left right high`` with the digit outcome abstract."""
+
+    plain = _lambda(_DIGIT, lambda d: _join_digit(d, high))
+    carried = _lambda(_DIGIT, lambda d: _join_digit(d, _app("Magnitude.succ", high)))
+    return _app(
+        "Digit.result.rec0", _lambda(_DIGIT_RESULT, lambda _: _MAGNITUDE),
+        plain, carried, result,
+    )
+
+
+def _join_digit_positive():
+    """A positive high digit keeps ``Magnitude.joinDigit`` positive."""
+
+    def claim(d, x):
+        return _arrow(_lt_zero(_nonnegative(x)), _lt_zero(_nonnegative(_join_digit(d, x))))
+
+    return _theorem(
+        "joinDigitPositive",
+        _pi(_DIGIT, lambda d: _pi(_MAGNITUDE, lambda x: claim(d, x))),
+        _lambda(_DIGIT, lambda d: _lambda(_MAGNITUDE, lambda x: _lambda(
+            _lt_zero(_nonnegative(x)), lambda h: _app(
+                "Magnitude.rec0", _lambda(_MAGNITUDE, lambda z: claim(d, z)),
+                _lambda(_lt_zero(_nonnegative(_global("Magnitude.zero"))), lambda empty: _absurd(
+                    _lt_zero(_nonnegative(_join_digit(d, _global("Magnitude.zero")))), empty,
+                )),
+                _lambda(_POSITIVE, lambda p: _lambda(
+                    _lt_zero(_nonnegative(_positive(p))), lambda _: _global("Order.tt"),
+                )),
+                x, h,
+            ),
+        ))),
+    )
+
+
+def _join_digit_succ_positive():
+    """A successor high digit keeps ``Magnitude.joinDigit`` positive."""
+
+    def claim(d, x):
+        return _lt_zero(_nonnegative(_join_digit(d, _app("Magnitude.succ", x))))
+
+    return _theorem(
+        "joinDigitSuccPositive",
+        _pi(_DIGIT, lambda d: _pi(_MAGNITUDE, lambda x: claim(d, x))),
+        _lambda(_DIGIT, lambda d: _lambda(_MAGNITUDE, lambda x: _app(
+            "Magnitude.rec0", _lambda(_MAGNITUDE, lambda z: claim(d, z)),
+            _global("Order.tt"), _lambda(_POSITIVE, lambda p: _global("Order.tt")), x,
+        ))),
+    )
+
+
+def _positive_add_zero_term():
+    """``Positive.add q 0`` is a positive magnitude for every ``q``."""
+
+    def claim(q):
+        return _lt_zero(_nonnegative(_app("Positive.add", q, _global("Magnitude.zero"))))
+
+    return _lambda(_POSITIVE, lambda q: _positive_induct(
+        claim, [_global("Order.tt")] * 7,
+        lambda low, high, _: _global("Order.tt"), q,
+    ))
+
+
+def _literal_digits(value):
+    """The radix-8 digits of a positive literal, most significant first."""
+    low = []
+    while value >= 8:
+        value, digit = divmod(value, 8)
+        low.append(digit)
+    return [value, *reversed(low)]
+
+
+def _scaled_tree(value):
+    """A ground positive magnitude as nested ``(low, high)`` digit pairs."""
+    tree = None
+    for digit in _literal_digits(value):
+        tree = (digit, tree)
+    return tree
+
+
+def _tree_positive(tree):
+    low, high = tree
+    if high is None:
+        return _global(f"Positive.last{low}")
+    return _app("Positive.more", _digit(low), _tree_positive(high))
+
+
+def _tree_magnitude(tree):
+    return _global("Magnitude.zero") if tree is None else _positive(_tree_positive(tree))
+
+
+def _tree_digits(tree):
+    digits = []
+    while tree is not None:
+        digits.append(tree[0])
+        tree = tree[1]
+    return list(reversed(digits))
+
+
+def _scaled_name(tree):
+    return "positiveAddScaled_" + "_".join(str(d) for d in _tree_digits(tree))
+
+
+def _scaled_proof(tree):
+    magnitude = _tree_magnitude(tree)
+    digit = _digit(tree[0])
+
+    def claim(q):
+        return _lt_zero(_nonnegative(_app("Positive.add", q, magnitude)))
+
+    def step(low, high, _):
+        if tree[1] is None:
+            evidence = _app(_positive_add_zero_term(), high)
+        else:
+            evidence = _app(_scaled_proof(tree[1]), high)
+        value = _app("Positive.add", high, _tree_magnitude(tree[1]))
+        result = _app("Digit.add", low, digit)
+        return _app(
+            "Digit.result.rec0",
+            _lambda(_DIGIT_RESULT, lambda r: _lt_zero(_nonnegative(
+                _digit_add_result(r, low, digit, value),
+            ))),
+            _lambda(_DIGIT, lambda r: _app("joinDigitPositive", r, value, evidence)),
+            _lambda(_DIGIT, lambda r: _app("joinDigitSuccPositive", r, value)),
+            result,
+        )
+
+    return _lambda(_POSITIVE, lambda q: _positive_induct(
+        claim, [_global("Order.tt")] * 7, step, q,
+    ))
+
+
+def _positive_add_scaled(tree):
+    return _theorem(
+        _scaled_name(tree), _pi(_POSITIVE, lambda q: _lt_zero(_nonnegative(
+            _app("Positive.add", q, _tree_magnitude(tree)),
+        ))),
+        _scaled_proof(tree),
+    )
+
+
+def _add_positive_literal(value):
+    """``0 <= a`` implies ``0 < a + value`` for one positive ground literal."""
+
+    literal = _int_literal(value)
+    if value == 1:
+        def nonnegative(n):
+            return _lambda(_le_zero(_nonnegative(n)), lambda _: _app(
+                "Magnitude.rec0",
+                _lambda(_MAGNITUDE, lambda m: _lt_zero(_nonnegative(_app("Magnitude.succ", m)))),
+                _global("Order.tt"),
+                _lambda(_POSITIVE, lambda p: _global("Order.tt")), n,
+            ))
+    else:
+        tree = _scaled_tree(value)
+        scaled = _scaled_name(tree)
+        magnitude = _tree_magnitude(tree)
+
+        def nonnegative(n):
+            return _lambda(_le_zero(_nonnegative(n)), lambda _: _app(
+                "Magnitude.rec0",
+                _lambda(_MAGNITUDE, lambda m: _lt_zero(_nonnegative(
+                    _app("Magnitude.add", m, magnitude),
+                ))),
+                _global("Order.tt"),
+                _lambda(_POSITIVE, lambda p: _app(scaled, p)), n,
+            ))
+
+    def negative(n):
+        result = _lt_zero(_app("Int.add", _app("Int.negSucc", n), literal))
+        return _lambda(_le_zero(_app("Int.negSucc", n)), lambda empty: _absurd(result, empty))
+
+    def motive(a):
+        return _arrow(_le_zero(a), _lt_zero(_app("Int.add", a, literal)))
+
+    return _theorem(
+        f"addPositiveLiteral_{value}", _pi(_INT, lambda a: motive(a)),
+        _lambda(_INT, lambda a: _app(
+            "Int.rec0", _lambda(_INT, motive),
+            _lambda(_MAGNITUDE, nonnegative), _lambda(_MAGNITUDE, negative), a,
+        )),
+    )
+
+
+def _positive_addend_declarations(value):
+    """The checked declarations that prove ``0 < a + value``, shortest first."""
+    declarations = []
+    if value != 1:
+        declarations = [_positive_add_scaled(_scaled_tree(value))]
+    declarations.append(_add_positive_literal(value))
+    return declarations
+
+
+def _positive_addition_declarations():
+    return [
+        _join_digit_positive(),
+        _join_digit_succ_positive(),
+    ]
+
+
 def _nonnegative_addition_declarations():
     return [
         _add_general_by_definition(),
@@ -305,6 +513,7 @@ def _addition_declarations():
         *_addend_view_declarations(),
         *_add_one_nonnegative_declarations(),
         *_nonnegative_addition_declarations(),
+        *_positive_addition_declarations(),
     ]
 
 
