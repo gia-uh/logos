@@ -56,6 +56,28 @@ def _registry():
         declarations += _addition_declarations() + _sequence_structural_law_declarations()
 
     try:
+        from .arithmetic_ring_laws import _ring_law_declarations
+        from .arithmetic_ring_laws_add import _add_comm_declarations
+        from .arithmetic_ring_laws_inverse import _inverse_law_declarations
+        from .arithmetic_ring_laws_product import _product_law_declarations
+        from .arithmetic_ring_laws_signed import _signed_ring_declarations
+    except ModuleNotFoundError as error:
+        if error.name not in {
+            f"{__package__}.arithmetic_ring_laws",
+            f"{__package__}.arithmetic_ring_laws_add",
+            f"{__package__}.arithmetic_ring_laws_inverse",
+            f"{__package__}.arithmetic_ring_laws_product",
+            f"{__package__}.arithmetic_ring_laws_signed",
+        }:
+            raise
+    else:
+        declarations += (
+            _ring_law_declarations() + _inverse_law_declarations()
+            + _signed_ring_declarations() + _product_law_declarations()
+            + _add_comm_declarations()
+        )
+
+    try:
         from .program_recursion import _recursion_declarations
     except ModuleNotFoundError as error:
         if error.name != f"{__package__}.program_recursion":
