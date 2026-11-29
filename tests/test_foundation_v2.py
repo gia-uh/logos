@@ -140,6 +140,65 @@ def test_existential_elimination_rejects_an_escaping_witness():
         import_artifact(bundle(target, conclude), translator=LegacyTranslator(**domain))
 
 
+def test_book_existential_witnesses_keep_concrete_order_evidence():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order")
+    Integer, check = logos.Int, logos.check
+    exists, lit, theorem = logos.exists, logos.lit, logos.theorem
+
+    @theorem
+    def above_four():
+        return exists(Integer, lambda x: x > 4)
+
+    @above_four.proof
+    def prove_above_four(p):
+        return p.witness(5, p.linear(lit(5) > 4))
+
+    @theorem
+    def two_claims():
+        return exists(Integer, lambda x: x > 4) & (lit(4) < 6)
+
+    @two_claims.proof
+    def prove_two_claims(p):
+        claim = p.exists(exists(Integer, lambda x: x > 4), 5, p.linear(lit(5) > 4))
+        return p.and_intro(claim, p.linear(lit(4) < 6))
+
+    assert check(above_four).certified
+    assert check(two_claims).certified
+
+    @theorem
+    def four_is_above_four():
+        return exists(Integer, lambda x: x > 4)
+
+    @four_is_above_four.proof
+    def prove_four_is_above_four(p):
+        return p.witness(4, p.linear(lit(4) > 4))
+
+    with pytest.raises(LogosProofError, match="linear arithmetic could not derive"):
+        check(four_is_above_four)
+
+    def alter_witness_four(checked):
+        document = json.loads(checked.receipt.artifact)
+
+        def visit(value):
+            if isinstance(value, dict):
+                if value.get("tag") == "global" and value.get("id") == "Positive.last5":
+                    value["id"] = "Positive.last4"
+                for item in value.values():
+                    visit(item)
+            elif isinstance(value, list):
+                for item in value:
+                    visit(item)
+
+        visit(document)
+        return json.dumps(document).encode()
+
+    # The same native evidence with the witness changed to four, both alone
+    # and under the conjunction, must still fail in the Rust checker.
+    for checked in (check(above_four), check(two_claims)):
+        with pytest.raises(LogosProofError, match="type mismatch"):
+            verify_artifact(alter_witness_four(checked), strict=True)
+
+
 def test_open_integer_order_cases_fit_native_budget():
     pytest.importorskip("logos.foundation_v2.arithmetic_order")
     a, b = (node("symbol", id=name) for name in ("a", "b"))

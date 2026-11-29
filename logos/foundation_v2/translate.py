@@ -618,12 +618,31 @@ class LegacyTranslator:
         return Proof(w.app(w.global_(id_), *arguments),
                      w.lift(proposition, scope.depth - self._scope.depth), level)
 
+    def _constructor_families(self):
+        families = {}
+        for declaration in self.declarations.values():
+            if declaration.get("kind") != "inductive":
+                continue
+            for constructor in declaration.get("constructors", ()):
+                families[constructor["id"]] = declaration["id"]
+        return families
+
     def _abstract_proof(self, type_, body):
         # A theorem checked with neutral parameters avoids repeatedly unfolding
         # the same arithmetic operations while checking its logical proof.
         body_globals = _globals(body)
         selected = self.abstract_globals & body_globals
         if not selected:
+            return body
+        # A definition is neutral only when no proof term inhabits its
+        # unfolding.  A constructor keeps its inductive type (Order.tt has
+        # type Order.unit while it proves a concrete Int.lt), so replacing
+        # the definition with a parameter would leave it ill-typed.
+        families = self._constructor_families()
+        unfolded = set()
+        for name in selected:
+            unfolded |= _globals(self.declarations.get(name, {}).get("body"))
+        if any(families.get(name) in unfolded for name in body_globals):
             return body
         used = _globals(type_) | body_globals
         parameters = {}
