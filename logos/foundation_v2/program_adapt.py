@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 from logos.contracts import LogosContractError, _bind_source, _program_theorem
 from logos.expr import (
-    Add, And, Div, Eq, Implies, Le, Lit, Lt, Mul, Neg, Not, Or, Sub, Var,
+    Add, And, Div, Eq, Forall, Implies, Le, Lit, Lt, Mul, Neg, Not, Or, Sub, Var,
 )
 from logos.kernel import ProgramRef, Refl
 from logos.portable import (
@@ -27,13 +27,14 @@ from logos.proofs import ProofSearchError, build_program_obligations
 
 from .programs import _check_program, _source_obligations
 from .programs_translation import _elaborate_program_input, _program_obligation_input
-from .receipts import _ObligationEvidence, _check_regenerated_claim
+from .receipts import _ObligationEvidence, _check_obligation, _check_regenerated_claim
 from .receipts_program import _encode_program_receipt
 
 
 _ARCHIVE = "224b61edc6e420f6b588631ee1bd0d92bfa31692e0b1b3b02056cb6c812adeb8"
 _SOURCE = "a633eefc6683a295844ccd45d2eedc5e83948bc009b4abef6e30632a99803064"
 _THEOREM = "adapt_bias_nonnegative"
+_STRICT_PREMISE = "loop0.exit.strict_premise"
 
 
 def _decode(node, symbols):
@@ -163,6 +164,131 @@ def _prepare(function, archive):
     return theorem, archived, original
 
 
+def _strict_premise(proof):
+    """The archived ``0 < delta + 38`` step replaced by the total sign law."""
+    implication = proof.get("implication")
+    if not (isinstance(implication, dict) and implication.get("tag") == "implies_elim"):
+        return None
+    law = implication.get("implication")
+    if not (isinstance(law, dict) and law.get("tag") == "core_law"
+            and law.get("id") == "div_nonneg"):
+        return None
+    arguments = law.get("args")
+    if not (isinstance(arguments, list) and len(arguments) == 2):
+        return None
+    premise = proof.get("premise")
+    if not (isinstance(premise, dict) and premise.get("tag") == "linear"):
+        return None
+    conclusion = premise.get("conclusion")
+    if not (isinstance(conclusion, dict) and conclusion.get("tag") == "lt"
+            and conclusion.get("left") == {"tag": "int", "value": "0"}
+            and conclusion.get("right") == arguments[1]):
+        return None
+    return premise
+
+
+def _isolate_strict_premise(proof):
+    """Rebuild the archived binder scope around the selected strict step."""
+    wrappers = []
+    node = proof
+    while isinstance(node, dict):
+        tag = node.get("tag")
+        if tag not in {"forall_intro", "implies_intro", "have"}:
+            raise ValueError("adapt exit proof does not open with binders")
+        wrappers.append(node)
+        child = node.get("body")
+        if isinstance(child, dict) and child.get("tag") == "have":
+            selected = _strict_premise(child.get("proof"))
+            if selected is not None:
+                rebuilt = selected
+                for wrapper in reversed(wrappers):
+                    item = {key: value for key, value in wrapper.items() if key != "body"}
+                    item["body"] = rebuilt
+                    rebuilt = item
+                return rebuilt, selected
+        node = child
+    raise ValueError("adapt exit proof does not scope the strict premise")
+
+
+def _decode_archive(node, binders):
+    """Read an archived arithmetic fragment against its opening binders."""
+    tag = node["tag"]
+    if tag == "int":
+        return Lit(int(node["value"]))
+    if tag == "bound":
+        index = node["index"]
+        if type(index) is not int or not 0 <= index < len(binders):
+            raise ValueError(f"out-of-scope archived binder {index!r}")
+        return binders[len(binders) - 1 - index]
+    if tag in {"add", "sub", "mul", "div"}:
+        return {"add": Add, "sub": Sub, "mul": Mul, "div": Div}[tag](
+            _decode_archive(node["left"], binders),
+            _decode_archive(node["right"], binders),
+        )
+    if tag == "neg":
+        return Neg(_decode_archive(node["operand"], binders))
+    if tag in {"eq", "le", "lt"}:
+        return {"eq": Eq, "le": Le, "lt": Lt}[tag](
+            _decode_archive(node["left"], binders),
+            _decode_archive(node["right"], binders),
+        )
+    if tag == "and":
+        return And(_decode_archive(node["left"], binders),
+                   _decode_archive(node["right"], binders))
+    if tag == "or":
+        return Or(_decode_archive(node["left"], binders),
+                  _decode_archive(node["right"], binders))
+    if tag == "not":
+        return Not(_decode_archive(node["operand"], binders))
+    if tag == "implies":
+        return Implies(_decode_archive(node["left"], binders),
+                       _decode_archive(node["right"], binders))
+    raise ValueError(f"unsupported archived expression tag {tag!r}")
+
+
+def _strict_premise_goal(proof, selected):
+    """The closed judgment of the archived strict step under its own binders."""
+    binders = []
+    node = proof
+    while isinstance(node, dict) and node.get("tag") == "forall_intro":
+        if node.get("sort") != "int" or not isinstance(node.get("name"), str):
+            raise ValueError("adapt exit strict premise is not integer-scoped")
+        binders.append(Var(node["name"], int))
+        node = node["body"]
+    if not (isinstance(node, dict) and node.get("tag") == "implies_intro"):
+        raise ValueError("adapt exit strict premise has no contract premise")
+    antecedent = _decode_archive(node["premise"], binders)
+    consequent = _decode_archive(selected["conclusion"], binders)
+    return Forall(*binders, Implies(antecedent, consequent))
+
+
+def _strict_premise_evidence(theorem, archived):
+    """Native evidence for the exact archived ``0 < delta + 38`` step."""
+    from .program_evidence import _program_translator
+
+    proof = archived["loop0.exit"]
+    isolated, selected = _isolate_strict_premise(proof)
+    goal = _strict_premise_goal(proof, selected)
+    bundle = json.loads(artifact_bytes(
+        _STRICT_PREMISE, goal, statement_declarations(goal), Refl(Lit(0)),
+    ))
+    bundle["proof"] = isolated
+    native = _program_translator().translate(bundle)
+    output = json.loads(native)
+    selected_declaration = next(
+        item for item in output["declarations"] if item["id"] == output["target"]
+    )
+    return _ObligationEvidence(native, output["target"], selected_declaration["type"])
+
+
+def _check_strict_premise(theorem, archived, *, checker, cwd):
+    """Check the replaced archived step as its own postulate-free certificate."""
+    return _check_obligation(
+        _STRICT_PREMISE, _strict_premise_evidence(theorem, archived),
+        checker=Path(checker), cwd=Path(cwd), source_ref=None,
+    )
+
+
 def _elaborate(name, goal, source_ref, archived):
     """Replay archived evidence for its own condition, or search a new proof."""
     if name not in archived:
@@ -197,11 +323,18 @@ def _audit_adapt(function, archive, *, checker, cwd):
             rows.append((name, "verified", checked.artifact_sha256))
         except (ProofSearchError, LogosProofError, ValueError) as error:
             rows.append((name, f"{type(error).__name__}: {error}", None))
+    for index, (name, detail, digest) in enumerate(rows):
+        if name == "loop0.exit" and detail == "verified":
+            try:
+                _check_strict_premise(theorem, archived, checker=checker, cwd=cwd)
+            except (LogosProofError, OSError, ValueError) as error:
+                rows[index] = (name, f"{type(error).__name__}: {error}", None)
     return rows
 
 
 def _replay_adapt(function, archive, *, checker, cwd, artifact=None):
     theorem, archived, _ = _prepare(function, archive)
+    _check_strict_premise(theorem, archived, checker=checker, cwd=cwd)
 
     def elaborate(name, goal, source_ref):
         return _elaborate(name, goal, source_ref, archived)

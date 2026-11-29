@@ -216,11 +216,12 @@ class LegacyTranslator:
     """Single-artifact elaborator with explicit domain handler maps."""
 
     def __init__(self, *, sort_handlers=None, term_handlers=None, proof_handlers=None,
-                 bundle_handlers=None, term_schema=None, proof_schema=None,
-                 abstract_globals=(), legacy_recursor_opacity=False):
+                 pre_handlers=None, bundle_handlers=None, term_schema=None,
+                 proof_schema=None, abstract_globals=(), legacy_recursor_opacity=False):
         self.sort_handlers = dict(sort_handlers or {})
         self.term_handlers = dict(term_handlers or {})
         self.proof_handlers = dict(proof_handlers or {})
+        self.pre_handlers = dict(pre_handlers or {})
         self.term_schema = {**_TERM_FIELDS, **(term_schema or {})}
         self.proof_schema = {**_PROOF_FIELDS, **(proof_schema or {})}
         self.bundle_handlers = dict(bundle_handlers or {})
@@ -347,6 +348,10 @@ class LegacyTranslator:
 
     def proof(self, node, scope):
         tag = node["tag"]
+        if tag in self.pre_handlers:
+            handled = self.pre_handlers[tag](self, node, scope)
+            if handled is not None:
+                return handled
 
         def child(key):
             return self.proof(node[key], scope)
