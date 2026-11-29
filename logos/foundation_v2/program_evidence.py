@@ -1,5 +1,7 @@
 """Compact the conjunction projections that dominate source VC evidence."""
+from dataclasses import dataclass
 from functools import cache
+import json
 
 from . import wire as w
 from .legacy_math import (
@@ -69,14 +71,47 @@ def _program_registry():
     return _registry() + _recursion_declarations() + _zero_comparison_declarations()
 
 
-def _program_translator():
+@dataclass(frozen=True)
+class _TotalDivisionReplay:
+    """The one archived strict step the total division sign law may replace.
+
+    Constructed only by the pinned ``adapt`` replay, after the frozen archive
+    and its live source have been checked and after the exact step has been
+    found once in both the packaged proof and the archive.  ``node`` is the
+    canonical JSON of that ``div_nonneg`` application, ``sorts`` its enclosing
+    universal binder sorts and ``hypotheses`` its enclosing proof binders.
+    """
+
+    node: str
+    sorts: tuple[str, ...]
+    hypotheses: tuple[str, ...]
+
+
+def _canonical_node(node):
+    return json.dumps(node, sort_keys=True, separators=(",", ":"))
+
+
+def _program_translator(*, total_division=None):
+    """The shared program elaborator.
+
+    The total-division rewrite is off unless ``total_division`` names the one
+    exact archived step.  The generic and public entry points therefore keep
+    the conservative ``div_nonneg`` check and never accept a guessed strict
+    premise.
+    """
+    pre_handlers = {}
+    if total_division is not None:
+        def handler(translator, node, scope, policy=total_division):
+            return _div_nonneg_total_elim(translator, node, scope, policy)
+
+        pre_handlers["implies_elim"] = handler
     translator = _legacy_translator(
         math_registry=_program_registry,
         term_handlers={"add": _add},
         recursor_handler=_bind_recursor,
         proof_handlers={"recursor_base": _equation, "recursor_step": _equation,
                         "linear": _linear_evidence, "core_law": _core_law},
-        pre_handlers={"implies_elim": _implies_elim},
+        pre_handlers=pre_handlers,
     )
     translator.logic = _ProgramLogic(translator.add)
     return translator
@@ -123,17 +158,26 @@ def _zero_literal(node):
     return isinstance(node, dict) and node.get("tag") == "int" and node.get("value") == "0"
 
 
-def _div_nonneg_total_elim(translator, node, scope):
-    """Rederive ``0 <= x / y`` from the total division sign law.
+def _div_nonneg_total_elim(translator, node, scope, policy):
+    """Rederive ``0 <= x / y`` for the exact archived strict step.
 
     The archived exit evidence proves ``0 < y`` for a denominator ``y`` that is
     a non-negative base plus a positive ground literal, which costs a large
     positive-addition provider.  Both the sign of the quotient and the exact
     original judgment only need ``0 <= y``: the compact wire division is total
-    and maps a zero denominator to zero.  The rewrite is recognized from the
-    arithmetic shape alone, keeps the archived numerator premise, and derives
-    the denominator premise through the checked ``add_nonneg`` provider.
+    and maps a zero denominator to zero, and the replaced strict step is
+    checked separately as its own strict certificate.  The rewrite therefore
+    applies only when the node and its binder context equal that one archived
+    step; never to an arbitrary proof of the same shape.
     """
+
+    if _canonical_node(node) != policy.node:
+        return None
+    if (len(scope.bound) != len(policy.sorts)
+            or tuple(entry[1] for entry in scope.bound)
+            != tuple(translator.sort(sort, scope)[0] for sort in policy.sorts)
+            or tuple(name for name, _ in scope.hypotheses) != policy.hypotheses):
+        return None
 
     implication = node.get("implication")
     if not (isinstance(implication, dict) and implication.get("tag") == "implies_elim"):
@@ -188,11 +232,6 @@ def _div_nonneg_total_elim(translator, node, scope):
     body = w.app(head, numerator.term, divisor.term,
                  numerator_proof.term, denominator_proof.term)
     return Proof(body, target, 0)
-
-
-def _implies_elim(translator, node, scope):
-    """Apply the total-division rewrite when the archived shape matches."""
-    return _div_nonneg_total_elim(translator, node, scope)
 
 
 def _linear_evidence(translator, node, scope):

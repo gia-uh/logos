@@ -164,9 +164,11 @@ def _prepare(function, archive):
     return theorem, archived, original
 
 
-def _strict_premise(proof):
-    """The archived ``0 < delta + 38`` step replaced by the total sign law."""
-    implication = proof.get("implication")
+def _strict_division_step(node):
+    """The archived ``div_nonneg`` application with a strict ``0 < divisor`` step."""
+    if not (isinstance(node, dict) and node.get("tag") == "implies_elim"):
+        return None
+    implication = node.get("implication")
     if not (isinstance(implication, dict) and implication.get("tag") == "implies_elim"):
         return None
     law = implication.get("implication")
@@ -176,7 +178,7 @@ def _strict_premise(proof):
     arguments = law.get("args")
     if not (isinstance(arguments, list) and len(arguments) == 2):
         return None
-    premise = proof.get("premise")
+    premise = node.get("premise")
     if not (isinstance(premise, dict) and premise.get("tag") == "linear"):
         return None
     conclusion = premise.get("conclusion")
@@ -184,7 +186,86 @@ def _strict_premise(proof):
             and conclusion.get("left") == {"tag": "int", "value": "0"}
             and conclusion.get("right") == arguments[1]):
         return None
-    return premise
+    return node
+
+
+def _strict_premise(proof):
+    """The archived ``0 < delta + 38`` step replaced by the total sign law."""
+    step = _strict_division_step(proof)
+    return None if step is None else step["premise"]
+
+
+def _strict_division_steps(node):
+    """Every strict ``div_nonneg`` application in ``node``, in traversal order."""
+    if isinstance(node, dict):
+        found = [node] if _strict_division_step(node) is not None else []
+        for value in node.values():
+            found.extend(_strict_division_steps(value))
+        return found
+    if isinstance(node, list):
+        return [step for value in node for step in _strict_division_steps(value)]
+    return []
+
+
+def _binder_context(proof, selected):
+    """The universal sorts and proof binders enclosing ``selected``.
+
+    A ``forall_intro`` binds in its body.  ``implies_intro`` and ``have`` bind
+    only in their body: their premise or proof is checked in the outer scope,
+    and the translator follows that same rule.
+    """
+    sorts = []
+    hypotheses = []
+
+    def visit(node):
+        if not isinstance(node, dict):
+            return False
+        if node is selected:
+            return True
+        tag = node.get("tag")
+        if tag == "forall_intro":
+            sorts.append(node.get("sort"))
+            if visit(node.get("body")):
+                return True
+            sorts.pop()
+            return False
+        if tag in {"implies_intro", "have"}:
+            for key in ("premise", "proof"):
+                if visit(node.get(key)):
+                    return True
+            hypotheses.append(node.get("binder"))
+            if visit(node.get("body")):
+                return True
+            hypotheses.pop()
+            return False
+        for value in node.values():
+            if isinstance(value, (dict, list)) and visit(value):
+                return True
+        return False
+
+    if not visit(proof):
+        raise ValueError("adapt exit does not scope the strict division step")
+    return tuple(sorts), tuple(hypotheses)
+
+
+def _total_division_replay(proof, archived):
+    """The internal opt-in for the one exact archived strict division step.
+
+    Both the packaged (dead-fact-pruned) proof and the archive must contain
+    exactly one strict ``div_nonneg`` application, and they must be the same
+    node.  The returned token also carries the enclosing binder context so the
+    translator refuses the rewrite anywhere else.
+    """
+    from .program_evidence import _TotalDivisionReplay, _canonical_node
+
+    bundled = _strict_division_steps(proof)
+    original = _strict_division_steps(archived)
+    if len(bundled) != 1 or len(original) != 1:
+        return None
+    if _canonical_node(bundled[0]) != _canonical_node(original[0]):
+        return None
+    sorts, hypotheses = _binder_context(proof, bundled[0])
+    return _TotalDivisionReplay(_canonical_node(original[0]), sorts, hypotheses)
 
 
 def _isolate_strict_premise(proof):
@@ -303,7 +384,13 @@ def _elaborate(name, goal, source_ref, archived):
     # Local facts the replayed body never cites are dead weight in the native
     # artifact; dropping them cannot justify anything the body uses.
     bundle["proof"] = _used_evidence(archived[name])
-    native = _program_translator().translate(bundle, program_ref=source_ref)
+    total_division = (
+        _total_division_replay(bundle["proof"], archived[name])
+        if name == "loop0.exit" else None
+    )
+    native = _program_translator(total_division=total_division).translate(
+        bundle, program_ref=source_ref,
+    )
     output = json.loads(native)
     selected = next(item for item in output["declarations"] if item["id"] == output["target"])
     return _ObligationEvidence(native, output["target"], selected["type"])
