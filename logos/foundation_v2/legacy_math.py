@@ -314,6 +314,105 @@ def _law_schema(name):
     return encoded["target"], encoded["declarations"]
 
 
+_CANONICAL_DIGIT = {f"Digit.{value}": value for value in range(8)}
+_CANONICAL_POSITIVE = {f"Positive.last{value}": value for value in range(1, 8)}
+
+
+def _canonical_digit(term):
+    head, arguments = _spine(term)
+    if head["tag"] != "global" or arguments:
+        return None
+    return _CANONICAL_DIGIT.get(head["id"])
+
+
+def _canonical_positive(term):
+    head, arguments = _spine(term)
+    if head["tag"] != "global":
+        return None
+    name = head["id"]
+    if name in _CANONICAL_POSITIVE and not arguments:
+        return _CANONICAL_POSITIVE[name]
+    if name == "Positive.more" and len(arguments) == 2:
+        low = _canonical_digit(arguments[0])
+        high = _canonical_positive(arguments[1])
+        if low is None or high is None:
+            return None
+        return _bounded_integer(high * 8 + low)
+    return None
+
+
+def _canonical_magnitude(term):
+    head, arguments = _spine(term)
+    if head["tag"] != "global":
+        return None
+    if head["id"] == "Magnitude.zero" and not arguments:
+        return 0
+    if head["id"] == "Magnitude.positive" and len(arguments) == 1:
+        return _canonical_positive(arguments[0])
+    return None
+
+
+def _closed_integer(term):
+    """The integer a closed canonical Int term denotes; None means it is open.
+
+    Only the constructors and operations with an exact arithmetic reading are
+    accepted.  The native checker still performs the definitional conversion.
+    """
+    head, arguments = _spine(term)
+    if head["tag"] != "global":
+        return None
+    name = head["id"]
+    if name == "Int.nonneg" and len(arguments) == 1:
+        return _canonical_magnitude(arguments[0])
+    if name == "Int.negSucc" and len(arguments) == 1:
+        magnitude = _canonical_magnitude(arguments[0])
+        return None if magnitude is None else -magnitude - 1
+    if name == "Int.neg" and len(arguments) == 1:
+        value = _closed_integer(arguments[0])
+        return None if value is None else _bounded_integer(-value)
+    if name in {"Int.add", "Int.sub", "Int.mul"} and len(arguments) == 2:
+        left = _closed_integer(arguments[0])
+        if left is None:
+            return None
+        right = _closed_integer(arguments[1])
+        if right is None:
+            return None
+        if name == "Int.add":
+            return _bounded_integer(left + right)
+        if name == "Int.sub":
+            return _bounded_integer(left - right)
+        return _bounded_integer(left * right)
+    return None
+
+
+def _closed_equality(translator, name, formals, translated, claim, level, scope):
+    """Prove a closed arithmetic law by reflexivity on its canonical value.
+
+    None leaves the application to the checked universal provider, so an open
+    instance is never reported proved by computation alone.
+    """
+    head, arguments = _spine(claim)
+    if head["tag"] != "global" or head["id"] != f"logic.Eq.{level}" or len(arguments) != 3:
+        return None
+    domain, left, right = arguments
+    if domain != w.global_("Int"):
+        return None
+    integer, _ = translator.sort("int", scope)
+    for formal, argument in zip(formals, translated, strict=True):
+        if formal["sort"] != "int" or argument.type != integer:
+            raise TranslationError(f"core law {name!r} expects an int argument")
+    left_value = _closed_integer(left)
+    if left_value is None:
+        return None
+    right_value = _closed_integer(right)
+    if right_value is None or right_value != left_value:
+        return None
+    from .arithmetic import _int_literal
+
+    witness = TypedTerm(_int_literal(left_value), integer, 0)
+    return Proof(translator._refl(witness), claim, level)
+
+
 def _law(translator, node, scope):
     name = node["id"]
     if name in {"seq_empty_len", "seq_singleton_len", "seq_singleton_at"}:
@@ -321,7 +420,8 @@ def _law(translator, node, scope):
     if name in _SEQUENCE_LAW_ARITY:
         return _sequence_law(translator, node, scope, require)
     syntax, formals = _law_schema(name)
-    arguments = [translator.term(argument, scope).term for argument in node["args"]]
+    translated = [translator.term(argument, scope) for argument in node["args"]]
+    arguments = [argument.term for argument in translated]
     if len(arguments) != len(formals):
         raise TranslationError(f"wrong argument count for legacy law {name!r}")
     local = scope
@@ -331,6 +431,9 @@ def _law(translator, node, scope):
     claim, level = translator.formula(syntax, local)
     for index in range(len(arguments) - 1, -1, -1):
         claim = w.instantiate(claim, w.lift(arguments[index], index))
+    closed = _closed_equality(translator, name, formals, translated, claim, level, scope)
+    if closed is not None:
+        return closed
     provider_name = name
     if name == "not_lt_le" and _is_zero(node["args"][1]):
         provider_name = "not_lt_zero_le"
