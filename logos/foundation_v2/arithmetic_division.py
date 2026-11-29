@@ -290,6 +290,121 @@ def _div_nonneg():
     )
 
 
+def _div_nonneg_total_for():
+    """``0 <= a`` and ``0 <= b`` imply ``0 <= Int.divBy divide a b``.
+
+    The compact wire division is total: a zero denominator magnitude selects
+    the zero quotient in ``_floor_with_magnitudes``, so the sign of the result
+    is non-negative even at ``b = 0``.  This is the law the source uses for a
+    dividend that is only known to be non-negative; it is not a replacement
+    for the guarded ``div_nonneg`` law, and source division by zero is still
+    refused by the separate execution conditions.
+    """
+
+    def claim(divide, a, b):
+        return _pi(_le_zero(a), lambda _: _pi(
+            _le_zero(b), lambda _: _le_zero(_app("Int.divBy", divide, a, b)),
+        ))
+
+    def nonnegative_a(divide, b):
+        def nonnegative_b(n):
+            def nonnegative_divisor(d):
+                return _lambda(_le_zero(_app("Int.nonneg", d)), lambda _: _app(
+                    "Int.divByNonnegativeNonnegative", divide, n, d,
+                ))
+
+            def negative_divisor(d):
+                return _lambda(_le_zero(_app("Int.negSucc", d)), lambda empty: _absurd(
+                    _le_zero(_app("Int.divBy", divide, _app("Int.nonneg", n),
+                                  _app("Int.negSucc", d))),
+                    empty,
+                ))
+
+            def divisor_case(hypothesis):
+                return _app(
+                    _app(
+                        "Int.rec0",
+                        _lambda(_INT, lambda divisor: _pi(
+                            _le_zero(divisor), lambda _: _le_zero(_app(
+                                "Int.divBy", divide, _app("Int.nonneg", n), divisor,
+                            )),
+                        )),
+                        _lambda(_MAGNITUDE, nonnegative_divisor),
+                        _lambda(_MAGNITUDE, negative_divisor),
+                        b,
+                    ),
+                    hypothesis,
+                )
+
+            return _lambda(_le_zero(_app("Int.nonneg", n)), lambda _: _lambda(
+                _le_zero(b), divisor_case,
+            ))
+
+        return _lambda(_MAGNITUDE, nonnegative_b)
+
+    def negative_a(divide, b):
+        return _lambda(_MAGNITUDE, lambda n: _lambda(
+            _le_zero(_app("Int.negSucc", n)), lambda empty: _lambda(
+                _le_zero(b),
+                lambda _: _absurd(
+                    _le_zero(_app("Int.divBy", divide, _app("Int.negSucc", n), b)),
+                    empty,
+                ),
+            ),
+        ))
+
+    def motive(divide, b):
+        return _lambda(_INT, lambda dividend: _pi(
+            _le_zero(dividend), lambda _: _pi(
+                _le_zero(b), lambda _: _le_zero(_app("Int.divBy", divide, dividend, b)),
+            ),
+        ))
+
+    return _theorem(
+        "div_nonneg_total_for",
+        _pi(_DIVIDE, lambda divide: _pi(_INT, lambda a: _pi(
+            _INT, lambda b: claim(divide, a, b),
+        ))),
+        _lambda(_DIVIDE, lambda divide: _lambda(_INT, lambda a: _lambda(
+            _INT, lambda b: _lambda(_le_zero(a), lambda nonnegative_a_hypothesis: _lambda(
+                _le_zero(b), lambda nonnegative_b_hypothesis: _app(
+                    _app(
+                        _app("Int.rec0", motive(divide, b),
+                             nonnegative_a(divide, b), negative_a(divide, b), a),
+                        nonnegative_a_hypothesis,
+                    ),
+                    nonnegative_b_hypothesis,
+                ),
+            )),
+        ))),
+    )
+
+
+def _div_nonneg_total():
+    """The legacy-style total sign law at the computational ``Int.div``."""
+
+    def claim(a, b):
+        return _pi(_le_zero(a), lambda _: _pi(
+            _le_zero(b), lambda _: _le_zero(_app("Int.div", a, b)),
+        ))
+
+    return _theorem(
+        "div_nonneg_total",
+        _pi(_INT, lambda a: _pi(_INT, lambda b: claim(a, b))),
+        _lambda(_INT, lambda a: _lambda(_INT, lambda b: _lambda(
+            _le_zero(a), lambda nonnegative_a_hypothesis: _lambda(
+                _le_zero(b), lambda nonnegative_b_hypothesis: _app(
+                    _app(
+                        _app("div_nonneg_total_for", _global("Magnitude.divide"), a, b),
+                        nonnegative_a_hypothesis,
+                    ),
+                    nonnegative_b_hypothesis,
+                ),
+            ),
+        ))),
+    )
+
+
 def _division_declarations():
     from .arithmetic_division_lt import _division_lt_declarations
 
@@ -301,5 +416,7 @@ def _division_declarations():
         _divisor_nonnegative(),
         _div_nonneg_for(),
         _div_nonneg(),
+        _div_nonneg_total_for(),
+        _div_nonneg_total(),
         *_division_lt_declarations(),
     ]

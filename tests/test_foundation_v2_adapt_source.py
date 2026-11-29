@@ -12,7 +12,10 @@ import pytest
 from logos.__main__ import _explicit_source
 from logos.foundation_v2 import program_adapt
 from logos.foundation_v2.programs import _source_obligations
-from logos.foundation_v2.program_adapt import _audit_adapt, _elaborate, _prepare, _replay_adapt
+from logos.foundation_v2.program_adapt import (
+    _audit_adapt, _check_strict_premise, _elaborate, _prepare, _replay_adapt,
+    _strict_premise_evidence,
+)
 from logos.portable import LogosProofError, verify_artifact
 
 
@@ -71,11 +74,22 @@ def test_archive_regenerates_the_exact_target_and_environment():
     }
 
 
-def test_public_source_reaches_the_first_missing_obligation():
-    # The positive-addend law now closes loop0.exit's strict step; the combined
-    # native artifact runs into the installed checker's global work budget.
-    with pytest.raises(LogosProofError, match=r"loop0\.exit.*work limit"):
-        verify_artifact(frozen_archive(), strict=True, source=adapt_function())
+def test_public_source_replays_every_obligation():
+    receipt = verify_artifact(frozen_archive(), strict=True, source=adapt_function())
+    payload = json.loads(receipt.artifact)
+    obligations = {
+        entry["name"]: entry["judgment"]
+        for program in payload["programs"] for entry in program["obligations"]
+    }
+    assert set(obligations) == {
+        "loop0.preserve", "loop0.exit", "loop0.variant_nonnegative",
+        "loop0.variant_decreases", "main", "division0.nonzero",
+        "division1.nonzero", "division2.nonzero",
+    }
+    for name, judgment in obligations.items():
+        assert judgment["status"] == "verified", name
+        assert judgment["assumptions"] == [], name
+    assert obligations["loop0.exit"]["target"] == "loop0.exit"
 
 
 def test_detached_archive_refuses_to_invent_the_source():
@@ -93,17 +107,15 @@ def test_each_obligation_reports_its_own_first_missing_dependency(checker):
     ]
     status = {name: (detail, digest) for name, detail, digest in rows}
     for verified in (
-        "loop0.preserve", "loop0.variant_nonnegative",
+        "loop0.preserve", "loop0.exit", "loop0.variant_nonnegative",
         "loop0.variant_decreases", "main", "division0.nonzero",
         "division1.nonzero", "division2.nonzero",
     ):
-        assert status[verified][0] == "verified"
+        assert status[verified][0] == "verified", verified
         assert status[verified][1] is not None
-    # loop0.exit's strict step now translates through the checked positive-addend
-    # law.  Its combined native artifact reaches the installed checker's global
-    # work budget (250,000 units) before the target is checked.
-    assert "work limit exceeded" in status["loop0.exit"][0]
-    assert status["loop0.variant_decreases"][0] == "verified"
+    # The exit VC now fits the installed checker's global work budget because
+    # the strict 0 < delta + 38 step is replaced by the total division sign law.
+    assert status["loop0.exit"][0] == "verified"
 
 
 def test_source_copy_with_the_same_bytes_is_accepted(tmp_path):
@@ -184,11 +196,16 @@ def test_unrelated_archive_is_refused():
         _prepare(adapt_function(), frozen_archive() + b"\n")
 
 
-def test_public_replay_does_not_claim_partial_success(checker):
+def test_public_replay_returns_all_eight_obligations(checker):
     executable, cwd = checker
-    with pytest.raises(Exception) as caught:
-        _replay_adapt(adapt_function(), frozen_archive(), checker=executable, cwd=cwd)
-    assert "loop0.exit" in str(caught.value)
+    receipt = _replay_adapt(adapt_function(), frozen_archive(), checker=executable, cwd=cwd)
+    payload = json.loads(receipt.artifact)
+    names = [entry["name"] for program in payload["programs"] for entry in program["obligations"]]
+    assert names == [
+        "loop0.preserve", "loop0.exit", "loop0.variant_nonnegative",
+        "loop0.variant_decreases", "main", "division0.nonzero",
+        "division1.nonzero", "division2.nonzero",
+    ]
 
 
 def _mutate_linear(node, mutate):
@@ -427,3 +444,137 @@ def test_variant_decreases_refuses_a_wrong_guard_literal(monkeypatch, checker):
     status = _audit_mutated_variant(monkeypatch, checker, mutate)
     assert status["loop0.variant_decreases"] != "verified"
     assert "type mismatch" in status["loop0.variant_decreases"]
+
+
+def test_strict_premise_is_checked_as_its_own_certificate(checker):
+    executable, cwd = checker
+    theorem, archived, _ = _prepare(adapt_function(), frozen_archive())
+    evidence = _strict_premise_evidence(theorem, archived)
+    assert evidence.target == "loop0.exit.strict_premise"
+    checked = _check_strict_premise(theorem, archived, checker=executable, cwd=cwd)
+    judgment = json.loads(checked.judgment_json)
+    assert judgment["status"] == "verified"
+    assert judgment["assumptions"] == []
+    assert judgment["type"] == evidence.expected_type
+    # The replaced step is still validated through its original strict provider.
+    assert b"positiveAddScaled_4_6" in evidence.artifact
+    assert b"addPositiveLiteral_38" in evidence.artifact
+    assert b"div_nonneg_total" not in evidence.artifact
+
+
+def test_exit_artifact_omits_the_strict_positive_provider():
+    theorem, archived, _ = _prepare(adapt_function(), frozen_archive())
+    plan, = _source_obligations(theorem)
+    evidence = _elaborate(
+        "loop0.exit", plan.conditions["loop0.exit"], plan.source_ref, archived,
+    )
+    identifiers = {entry["id"] for entry in json.loads(evidence.artifact)["declarations"]}
+    assert "div_nonneg_total" in identifiers
+    assert "positiveAddScaled_4_6" not in identifiers
+    assert "addPositiveLiteral_38" not in identifiers
+    assert "div_nonneg" not in identifiers
+
+
+def _find_total_div_application(node):
+    if isinstance(node, dict):
+        if node.get("tag") == "implies_elim":
+            inner = node.get("implication", {})
+            if inner.get("tag") == "implies_elim":
+                law = inner.get("implication", {})
+                if law.get("tag") == "core_law" and law.get("id") == "div_nonneg":
+                    return node
+        for value in node.values():
+            found = _find_total_div_application(value)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = _find_total_div_application(value)
+            if found is not None:
+                return found
+    return None
+
+
+def _audit_mutated_exit(monkeypatch, checker, mutate):
+    executable, cwd = checker
+    original = json.loads(frozen_archive())
+    for item in original["programs"][0]["obligations"]:
+        if item["id"] == "loop0.exit":
+            node = _find_total_div_application(item["proof"])
+            assert node is not None
+            mutate(node)
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    rows = _audit_adapt(adapt_function(), mutated, checker=executable, cwd=cwd)
+    return {name: detail for name, detail, _ in rows}
+
+
+def test_exit_refuses_a_swapped_division_argument(monkeypatch, checker):
+    def mutate(node):
+        arguments = node["implication"]["implication"]["args"]
+        arguments[0], arguments[1] = arguments[1], arguments[0]
+
+    status = _audit_mutated_exit(monkeypatch, checker, mutate)
+    assert status["loop0.exit"] != "verified"
+
+
+def test_exit_refuses_a_changed_law_denominator_offset(monkeypatch, checker):
+    def mutate(node):
+        node["implication"]["implication"]["args"][1]["right"]["value"] = "37"
+
+    status = _audit_mutated_exit(monkeypatch, checker, mutate)
+    assert status["loop0.exit"] != "verified"
+
+
+def test_exit_refuses_a_replaced_strict_premise(monkeypatch, checker):
+    def mutate(node):
+        node["premise"] = {"tag": "hyp_ref", "binder": "a4"}
+
+    status = _audit_mutated_exit(monkeypatch, checker, mutate)
+    assert status["loop0.exit"] != "verified"
+
+
+def test_source_with_division_by_zero_is_refused(tmp_path):
+    source = Path("book/examples/punycode_adapt.py")
+    changed = tmp_path / source.name
+    changed.write_bytes(source.read_bytes().replace(
+        b"delta += delta // numchars", b"delta += delta // 0",
+    ))
+    with _explicit_source(f"{changed}:adapt") as function:
+        with pytest.raises(ValueError, match="source differs"):
+            _prepare(function, frozen_archive())
+
+
+def test_extra_archived_obligation_is_refused(monkeypatch):
+    original = json.loads(frozen_archive())
+    original["programs"][0]["obligations"].append(
+        {"id": "loop0.extra", "proof": {"tag": "hyp_ref", "binder": "missing"}},
+    )
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    with pytest.raises(ValueError, match="obligations differ"):
+        _prepare(adapt_function(), mutated)
+
+
+def test_swapped_archived_conditions_are_refused(monkeypatch):
+    original = json.loads(frozen_archive())
+    requires = original["programs"][0]["requires"]
+    requires["left"], requires["right"] = requires["right"], requires["left"]
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    with pytest.raises(ValueError, match="differs"):
+        _prepare(adapt_function(), mutated)
+
+
+def test_strict_premise_certificate_refuses_a_mutated_step(monkeypatch, checker):
+    executable, cwd = checker
+    original = json.loads(frozen_archive())
+    for item in original["programs"][0]["obligations"]:
+        if item["id"] == "loop0.exit":
+            node = _find_total_div_application(item["proof"])
+            node["premise"]["terms"][0]["coefficient"] = "2"
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    theorem, archived, _ = _prepare(adapt_function(), mutated)
+    with pytest.raises(Exception):
+        _check_strict_premise(theorem, archived, checker=executable, cwd=cwd)
