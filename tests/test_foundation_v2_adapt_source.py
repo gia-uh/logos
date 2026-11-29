@@ -94,7 +94,10 @@ def test_each_obligation_reports_its_own_first_missing_dependency(checker):
     ):
         assert status[verified][0] == "verified"
         assert status[verified][1] is not None
-    assert "mul_nonneg" in status["loop0.exit"][0]
+    # mul_nonneg is a checked provider now; loop0.exit reaches the linear step.
+    assert status["loop0.exit"][0] == (
+        "TranslationError: no checked native linear combination for the referenced premise"
+    )
     assert "div_lt" in status["loop0.variant_decreases"][0]
     assert "linear combination" in status["loop0.preserve"][0]
     assert "single order chain" in status["main"][0]
