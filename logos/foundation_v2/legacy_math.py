@@ -165,6 +165,127 @@ def _operation(translator, node, scope):
     return TypedTerm(w.app(require(translator, name), *args), domain, level)
 
 
+_MAX_CONVERSION_DEPTH = 160
+_MAX_INTEGER_BITS = 65_536
+_GROUND_INTEGER_FUEL = 200_000
+
+
+def _bounded_integer(value):
+    if value.bit_length() > _MAX_INTEGER_BITS:
+        raise TranslationError("integer conversion exceeds resource limit")
+    return value
+
+
+def _exact_power(base, exponent):
+    """Compute a checked closed power with the legacy exact-integer budget."""
+    value = 1
+    while exponent:
+        if exponent % 2:
+            value = _bounded_integer(value * base)
+        exponent //= 2
+        if exponent:
+            base = _bounded_integer(base * base)
+    return _bounded_integer(value)
+
+
+def _ground_integer(node, depth=0, fuel=None):
+    """Evaluate closed integer syntax; None means the term stays open."""
+    if fuel is None:
+        fuel = [_GROUND_INTEGER_FUEL]
+    if depth > _MAX_CONVERSION_DEPTH or fuel[0] == 0:
+        raise TranslationError("integer conversion exceeds resource limit")
+    fuel[0] -= 1
+    match node["tag"]:
+        case "int":
+            return _bounded_integer(_decimal(node["value"]))
+        case "neg":
+            operand = _ground_integer(node["operand"], depth + 1, fuel)
+            return None if operand is None else _bounded_integer(-operand)
+        case "add" | "sub" | "mul":
+            left = _ground_integer(node["left"], depth + 1, fuel)
+            if left is None:
+                return None
+            right = _ground_integer(node["right"], depth + 1, fuel)
+            if right is None:
+                return None
+            if node["tag"] == "add":
+                value = left + right
+            elif node["tag"] == "sub":
+                value = left - right
+            else:
+                value = left * right
+            return _bounded_integer(value)
+        case "pow":
+            exponent = node["exponent"]
+            if type(exponent) is not int or not 0 <= exponent < 2**32:
+                raise TranslationError("invalid unsigned legacy integer")
+            if exponent == 0:
+                return 1
+            base = _ground_integer(node["base"], depth + 1, fuel)
+            return None if base is None else _exact_power(base, exponent)
+        case _:
+            return None
+
+
+def _power_bits(base, exponent):
+    """Upper bound on the result width, checked before expanding a closed power."""
+    if abs(base) <= 1:
+        return 1
+    return exponent * (abs(base).bit_length() - 1) + 1
+
+
+def _squared_power(translator, base, exponent):
+    """Build the same product as the repeated-product rule through squaring.
+
+    The term is still a product of exactly ``exponent`` copies of ``base``;
+    only the association changes, so the native conversion computes the same
+    integer while keeping the wire term compact and the source base visible.
+    """
+    mul = require(translator, "Int.mul")
+    result = power = base
+    remaining = exponent - 1
+    while remaining:
+        if remaining & 1:
+            result = w.app(mul, result, power)
+        remaining >>= 1
+        if remaining:
+            power = w.app(mul, power, power)
+    return result
+
+
+def _power(translator, node, scope):
+    """Elaborate legacy power as a checked product of the source base.
+
+    The target always keeps the source base term.  Small exponents use the
+    documented left-associated repeated product; closed bases with larger
+    exponents use the same product tree through squaring, because the exact
+    integer is never substituted for the power expression in the target.
+    """
+    from .arithmetic import _int_literal
+
+    domain, level = translator.sort("int", scope)
+    exponent = node["exponent"]
+    if type(exponent) is not int or not 0 <= exponent < 2**32:
+        raise TranslationError("invalid unsigned legacy integer")
+    if exponent == 0:
+        return TypedTerm(_int_literal(1), domain, level)
+    base = translator.term(node["base"], scope)
+    if base.type != domain:
+        raise TranslationError("legacy power base must be an integer")
+    closed = _ground_integer(node["base"])
+    if closed is not None and _power_bits(closed, exponent) > _MAX_INTEGER_BITS:
+        raise TranslationError("integer conversion exceeds resource limit")
+    if exponent > _MAX_CONVERSION_DEPTH:
+        if closed is None:
+            raise TranslationError("power conversion exceeds resource limit")
+        return TypedTerm(_squared_power(translator, base.term, exponent), domain, level)
+    product = _int_literal(1)
+    mul = require(translator, "Int.mul")
+    for _ in range(exponent):
+        product = w.app(mul, product, base.term)
+    return TypedTerm(product, domain, level)
+
+
 def _value(translator, node, scope):
     if node["op"] in {"pair", "first", "second"}:
         return _pair_value(translator, node, scope)
@@ -576,7 +697,7 @@ def _legacy_translator(*, term_handlers=None, proof_handlers=None, bundle_handle
     """Build a translator with the checked arithmetic and sequence handlers."""
     translator = LegacyTranslator(
         sort_handlers={"int": _sort, "seq": _sort, "pair": _pair_sort},
-        term_handlers={"int": _literal, "value": _value, "app": _call,
+        term_handlers={"int": _literal, "value": _value, "app": _call, "pow": _power,
                        **dict.fromkeys(_OPERATIONS, _operation), **(term_handlers or {})},
         proof_handlers={"core_law": _law, "induction": _signed_induction, "linear": _linear,
                         "least": least_handler,
