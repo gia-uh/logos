@@ -33,12 +33,13 @@ def _registry():
     from .sequence import _sequence_declarations, _sequence_equality_declarations
 
     from .arithmetic_division import _division_declarations
+    from .arithmetic_multiplication import _multiplication_declarations
 
     declarations = (
         _arithmetic_declarations() + _order_declarations() + _sequence_declarations()
         + _logic_order_declarations() + _equality_declarations() + _sequence_equality_declarations()
         + _zero_order_declarations() + _signed_induction_declarations()
-        + _division_declarations()
+        + _division_declarations() + _multiplication_declarations()
     )
     singleton_concat = getattr(sequence, "_sequence_singleton_concat_length_declarations", None)
     if singleton_concat is not None:
