@@ -137,6 +137,42 @@ def _proposition(term, level):
     return TypedTerm(term, w.universe(level), level + 1)
 
 
+def _unfold_implication_alias(term):
+    """Replace ``logic.Implies`` applications by the Pi they abbreviate.
+
+    Reuse compares a legacy target against a provider theorem syntactically. The
+    v1 implication rule records ``logic.Implies`` while arithmetic providers
+    state the same function type directly; unfolding the alias lets an identical
+    provider be reused instead of copied into a second wrapper theorem.
+    """
+    if isinstance(term, dict):
+        if term.get("tag") == "app":
+            function = term["function"]
+            if (function.get("tag") == "app"
+                    and function.get("function", {}).get("tag") == "global"
+                    and function["function"].get("id", "").startswith("logic.Implies.")):
+                return {
+                    "tag": "pi",
+                    "domain": _unfold_implication_alias(function["argument"]),
+                    "body": w.lift(_unfold_implication_alias(term["argument"]), 1),
+                }
+            return {
+                "tag": "app",
+                "function": _unfold_implication_alias(function),
+                "argument": _unfold_implication_alias(term["argument"]),
+            }
+        if term.get("tag") in {"pi", "lambda"}:
+            return {
+                "tag": term["tag"],
+                "domain": _unfold_implication_alias(term["domain"]),
+                "body": _unfold_implication_alias(term["body"]),
+            }
+        return term
+    if isinstance(term, list):
+        return [_unfold_implication_alias(item) for item in term]
+    return term
+
+
 class LegacyTranslator:
     """Single-artifact elaborator with explicit domain handler maps."""
 
@@ -583,7 +619,8 @@ class LegacyTranslator:
         # provider theorem of the identical type, preserving named legacy lemmas.
         selected = self.declarations[target]
         type_, body = selected["type"], selected["body"]
-        remaining = type_
+        normalized = _unfold_implication_alias(type_)
+        remaining = normalized
         binders = 0
         while body["tag"] == "lambda":
             if remaining["tag"] != "pi" or body["domain"] != remaining["domain"]:
@@ -596,7 +633,7 @@ class LegacyTranslator:
         name = head["id"]
         original = self.declarations.get(name)
         if (name == target or name in self._lemmas or original is None or original["kind"] != "theorem"
-                or original["type"] != type_):
+                or _unfold_implication_alias(original["type"]) != normalized):
             return
         others = [entry for key, entry in self.declarations.items() if key not in {name, target}]
         if name in _globals(others):
