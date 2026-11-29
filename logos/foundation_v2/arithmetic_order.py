@@ -173,6 +173,61 @@ def _le_refl():
     )
 
 
+def _literal_lt_weaken(value):
+    """``0 < a`` from ``k < a`` for one positive ground literal ``k``.
+
+    The proof is structural, not a transitivity chain: a non-negative ``a`` is
+    either zero (which refutes ``k < 0`` for a positive ``k``) or positive
+    (which is exactly ``0 < a``); a negative ``a`` refutes ``k < a`` outright.
+    """
+
+    literal = _int_literal(value)
+    zero = _int_literal(0)
+
+    def claim(a):
+        return _pi(_int_lt(literal, a), lambda _: _int_lt(zero, a))
+
+    def nonnegative(m):
+        def zero_case():
+            return _lambda(
+                _int_lt(literal, _app("Int.nonneg", _magnitude_literal(0))),
+                lambda bad: _absurd(
+                    _int_lt(zero, _app("Int.nonneg", _magnitude_literal(0))), bad,
+                ),
+            )
+
+        def positive_case(p):
+            return _lambda(
+                _int_lt(literal, _app("Int.nonneg", _positive(p))),
+                lambda _: _TT,
+            )
+
+        return _app(
+            "Magnitude.rec0",
+            _lambda(_MAGNITUDE, lambda mm: claim(_app("Int.nonneg", mm))),
+            zero_case(), _lambda(_POSITIVE, positive_case), m,
+        )
+
+    def negative(m):
+        return _lambda(
+            _int_lt(literal, _app("Int.negSucc", m)),
+            lambda bad: _absurd(_int_lt(zero, _app("Int.negSucc", m)), bad),
+        )
+
+    name = "literalLtWeaken_" + str(value)
+    return _theorem(
+        name, _pi(_INT, claim),
+        _lambda(_INT, lambda a: _app(
+            "Int.rec0", _lambda(_INT, claim),
+            _lambda(_MAGNITUDE, nonnegative), _lambda(_MAGNITUDE, negative), a,
+        )),
+    )
+
+
+def _literal_lt_weaken_declarations(value):
+    return [_literal_lt_weaken(value)]
+
+
 def _zero_le_nonnegative():
     def claim(m):
         return _int_le(_int_literal(0), _app("Int.nonneg", m))

@@ -481,6 +481,12 @@ def _law(translator, node, scope):
                                   claim, level, scope)
     if diagonal is not None:
         return diagonal
+    # The archived adapt loop divides by the ground divisor 35.  The checked
+    # provider is universal in the dividend and fixed at that literal divisor
+    # (see arithmetic_division_lt); any other divisor still needs a provider.
+    if name == "div_lt" and _literal_value(node["args"][1]) == 35:
+        head = require(translator, "div_lt_35")
+        return Proof(w.app(head, arguments[0]), claim, level)
     provider_name = name
     if name == "not_lt_le" and _is_zero(node["args"][1]):
         provider_name = "not_lt_zero_le"
@@ -506,6 +512,10 @@ def _sequence_equality(translator, node, scope):
 
 def _is_zero(node):
     return node["tag"] == "int" and _decimal(node["value"]) == 0
+
+
+def _literal_value(node):
+    return _decimal(node["value"]) if node.get("tag") == "int" else None
 
 
 def _signed_induction(translator, node, scope):
@@ -585,6 +595,10 @@ def _linear(translator, node, scope):
         raise TranslationError("no checked native linear combination for this judgment")
     claim, level = translator.formula(goal, scope)
     if goal["tag"] == "lt":
+        weakened = _linear_literal_weaken(translator, goal, scope, coefficients,
+                                          premises, claim, level)
+        if weakened is not None:
+            return weakened
         positive = _linear_positive(translator, goal, scope, coefficients, premises, claim, level)
         if positive is not None:
             return positive
@@ -701,6 +715,59 @@ def _ensure_positive_addend(translator, value):
     from .arithmetic_addition import _positive_addend_declarations
 
     declarations = _positive_addend_declarations(value)
+    referenced = set()
+    for declaration in declarations:
+        referenced.update(_globals(declaration))
+    for name in sorted(referenced):
+        try:
+            require(translator, name)
+        except TranslationError:
+            pass
+    for declaration in declarations:
+        translator.add(declaration)
+    return declarations[-1]["id"]
+
+
+def _linear_literal_weaken(translator, goal, scope, coefficients, premises, claim, level):
+    """Prove ``0 < x`` from one strict premise ``k < x`` with a positive ground ``k``.
+
+    This is the weakening the archived adapt proof actually uses at the loop
+    guard (``455 < delta`` implies ``0 < delta``).  It cites exactly one
+    unit-coefficient premise and keeps the premise's own strict comparison; the
+    lower bound ``0 < k`` is checked as a closed literal comparison.
+    """
+    if len(coefficients) != 1 or len(premises) != 1:
+        return None
+    if coefficients[0].get("coefficient") not in _NONNEGATIVE_COEFFICIENT:
+        return None
+    if not _is_zero(goal.get("left", {})):
+        return None
+    try:
+        kind, lower, upper = _comparison(translator, premises[0].type)
+    except TranslationError:
+        return None
+    if kind != "lt":
+        return None
+    integer, _ = translator.sort("int", scope)
+    target = translator.term(goal["right"], scope)
+    if target.type != integer or upper != target.term:
+        return None
+    value = _wire_integer(lower)
+    if value is None or value <= 0:
+        return None
+    zero = translator.term({"tag": "int", "value": "0"}, scope).term
+    if _literal_order_proof(translator, zero, lower, True) is None:
+        return None
+    provider = _ensure_literal_weaken(translator, value)
+    body = w.app(w.global_(provider), target.term, premises[0].term)
+    return Proof(body, claim, level)
+
+
+def _ensure_literal_weaken(translator, value):
+    """Install the structural ``k < a -> 0 < a`` theorem for one ground literal."""
+    from .arithmetic_order import _literal_lt_weaken_declarations
+
+    declarations = _literal_lt_weaken_declarations(value)
     referenced = set()
     for declaration in declarations:
         referenced.update(_globals(declaration))
