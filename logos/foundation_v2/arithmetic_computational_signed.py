@@ -31,7 +31,7 @@ and no postulate is introduced.
 from .arithmetic import _app, _arrow, _global, _lambda, _pi, _theorem
 from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE
 from .arithmetic_computational_lex import (
-    _CHAIN_NAME, _CHAIN_TRIPLES, _chain,
+    _CHAIN_NAME, _CHAIN_TRIPLES, _chain, _chain_swap_term,
     _declarations as _lex_declarations, _nested,
 )
 from .arithmetic_order import (
@@ -79,18 +79,6 @@ def _chain_accept_term(p, q, r, value):
 
     motive = _lambda(_CMP, lambda pp: _lambda(_CMP, lambda qq: _lambda(_CMP, lambda rr:
         _lambda(_chain(pp, qq, rr), lambda _: claim(pp, qq, rr)))))
-    methods = [method(p0, q0, r0) for _, (p0, q0, r0) in _CHAIN_TRIPLES]
-    return _app("Order.chain.rec0", motive, *methods, p, q, r, value)
-
-
-def _chain_swap_term(p, q, r, value):
-    """Inline ``chain p q r -> chain q p r`` without a separate declaration."""
-
-    def method(p0, q0, r0):
-        return _global(_CHAIN_NAME[(q0["id"], p0["id"], r0["id"])])
-
-    motive = _lambda(_CMP, lambda pp: _lambda(_CMP, lambda qq: _lambda(_CMP, lambda rr:
-        _lambda(_chain(pp, qq, rr), lambda _: _chain(qq, pp, rr)))))
     methods = [method(p0, q0, r0) for _, (p0, q0, r0) in _CHAIN_TRIPLES]
     return _app("Order.chain.rec0", motive, *methods, p, q, r, value)
 

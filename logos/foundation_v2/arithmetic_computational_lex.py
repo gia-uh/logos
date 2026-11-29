@@ -105,32 +105,30 @@ def _chain_inductive():
     )
 
 
-def _chain_swap():
-    """chain p q r -> chain q p r: the first two comparisons commute.
+def _chain_swap_term(p, q, r, value):
+    """Eliminate ``chain p q r`` into ``chain q p r``.
 
     Both orders are admitted triples, so every corner maps to the constructor
-    with the first two indices exchanged.  The chain proof itself has no
-    fields to move.
+    with the first two indices exchanged.  The chain proof has no fields.
     """
 
-    def claim(p, q, r):
-        return _chain(q, p, r)
-
     def method(p0, q0, r0):
-        swapped = _CHAIN_NAME[(q0["id"], p0["id"], r0["id"])]
-        return _global(swapped)
+        return _global(_CHAIN_NAME[(q0["id"], p0["id"], r0["id"])])
 
     motive = _lambda(_CMP, lambda pp: _lambda(_CMP, lambda qq: _lambda(_CMP, lambda rr:
-        _lambda(_chain(pp, qq, rr), lambda _: claim(pp, qq, rr)))))
+        _lambda(_chain(pp, qq, rr), lambda _: _chain(qq, pp, rr)))))
     methods = [method(p0, q0, r0) for _, (p0, q0, r0) in _CHAIN_TRIPLES]
+    return _app("Order.chain.rec0", motive, *methods, p, q, r, value)
+
+
+def _chain_swap():
     return _theorem(
         "Order.chainSwap",
         _nested(_pi, [_CMP] * 3, lambda p, q, r: _arrow(
             _chain(p, q, r), _chain(q, p, r),
         )),
         _nested(_lambda, [_CMP] * 3, lambda p, q, r: _lambda(
-            _chain(p, q, r),
-            lambda value: _app("Order.chain.rec0", motive, *methods, p, q, r, value),
+            _chain(p, q, r), lambda value: _chain_swap_term(p, q, r, value),
         )),
     )
 
