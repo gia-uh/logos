@@ -111,9 +111,9 @@ def test_wrong_signed_conclusion_is_rejected(tmp_path):
 
 
 def _historical_transitivity():
-    """The universal v1 statement and a proof that cites the law once."""
-    def bound(index):
-        return {"tag": "bound", "index": index}
+    """The historical row: three integer symbols and one law application."""
+    def symbol(name):
+        return {"tag": "symbol", "id": name}
 
     def lt(a, b):
         return {"tag": "lt", "left": a, "right": b}
@@ -121,23 +121,20 @@ def _historical_transitivity():
     def implies(a, b):
         return {"tag": "implies", "left": a, "right": b}
 
-    def forall(name, body):
-        return {"tag": "forall", "name": name, "sort": "int", "body": body}
-
-    target = forall("a", forall("b", forall("c", implies(
-        lt(bound(2), bound(1)), implies(lt(bound(1), bound(0)), lt(bound(2), bound(0))),
-    ))))
-    proof = {"tag": "core_law", "id": "lt_trans", "args": [bound(2), bound(1), bound(0)]}
-    for name in ("c", "b", "a"):
-        proof = {"tag": "forall_intro", "name": name, "sort": "int", "body": proof}
     return {
         "format": "logos-proof-v1",
         "theory": "logos-core-v1",
-        "declarations": [],
+        "declarations": [{"id": name, "name": name, "sort": "int"} for name in ("a", "b", "c")],
         "custom_axioms": [],
         "lemmas": [],
-        "target": target,
-        "proof": proof,
+        "target": implies(
+            lt(symbol("a"), symbol("b")),
+            implies(lt(symbol("b"), symbol("c")), lt(symbol("a"), symbol("c"))),
+        ),
+        "proof": {
+            "tag": "core_law", "id": "lt_trans",
+            "args": [symbol("a"), symbol("b"), symbol("c")],
+        },
     }
 
 
@@ -153,9 +150,9 @@ def test_historical_transitivity_through_the_authoring_path(tmp_path, monkeypatc
     assert receipt.artifact_sha256
 
     mutated = copy.deepcopy(bundle)
-    mutated["target"]["body"]["body"]["body"]["right"]["right"] = {
-        "tag": "lt", "left": {"tag": "bound", "index": 2},
-        "right": {"tag": "bound", "index": 2},
+    mutated["target"]["right"]["right"] = {
+        "tag": "lt", "left": {"tag": "symbol", "id": "a"},
+        "right": {"tag": "symbol", "id": "a"},
     }
     with pytest.raises(LogosProofError):
         verify_artifact(json.dumps(mutated, separators=(",", ":")).encode(), strict=True)
