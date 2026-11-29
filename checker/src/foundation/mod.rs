@@ -21,13 +21,52 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_DECLARATIONS: usize = 4096;
 const MAX_WORK: usize = 250_000;
 const MAX_REDUCTION_DEPTH: usize = 128;
+// Bounded congruence in `Kernel::convert`. The attempt inspects at most this
+// many node pairs, and only runs on terms whose syntactic height is at most
+// `CONGRUENCE_HEIGHT_LIMIT`. Every visited pair charges one tick to the shared
+// work budget. A pair the attempt cannot settle falls back to the stock
+// comparison, so these bounds only limit how much speculative work a mismatch
+// can buy; they never decide a conversion by themselves. The values were
+// measured against the named over-budget artifacts and a near-bound graph
+// family; see the design note attached to the pull request.
+const CONGRUENCE_PAIR_LIMIT: usize = 24;
+const CONGRUENCE_HEIGHT_LIMIT: u16 = 8;
+// Fuel for the whole speculative attempt, including every `whnf`,
+// `instantiate` and nested conversion it calls. When the fuel runs out the
+// attempt is abandoned and the stock path runs; the ticks it already spent
+// remain charged to the shared budget. 64 is enough for every named gain and
+// keeps the near-bound graph family below the limit; a nested comparison such
+// as the unused-index family reaches the cap and falls through instead of
+// spending the global budget.
+const CONGRUENCE_FUEL_LIMIT: usize = 64;
+const CONGRUENCE_FUEL_EXHAUSTED: &str = "congruence fuel exhausted";
 
-struct Budget(Cell<usize>);
+struct Budget {
+    remaining: Cell<usize>,
+    speculation: Cell<Option<usize>>,
+}
 
 impl Budget {
+    fn new(work: usize) -> Self {
+        Self {
+            remaining: Cell::new(work),
+            speculation: Cell::new(None),
+        }
+    }
+
     fn tick(&self) -> Result<()> {
-        let remaining = self.0.get().checked_sub(1).ok_or("work limit exceeded")?;
-        self.0.set(remaining);
+        if let Some(fuel) = self.speculation.get() {
+            if fuel == 0 {
+                return Err(CONGRUENCE_FUEL_EXHAUSTED.into());
+            }
+            self.speculation.set(Some(fuel - 1));
+        }
+        let remaining = self
+            .remaining
+            .get()
+            .checked_sub(1)
+            .ok_or("work limit exceeded")?;
+        self.remaining.set(remaining);
         Ok(())
     }
 }
@@ -77,9 +116,86 @@ impl Kernel {
         }
     }
 
-    // Both inputs have already been typed. Comparing bodies by index under
-    // corresponding binders implements comparison in the shared extension.
+    // Conversion compares two terms that are already typed in the same local
+    // context: `check` passes the inferred type of a term and the type it was
+    // checked against, `inductive` passes two subterms of one constructor field
+    // (already accepted by `sort`), and the recursive calls below pass
+    // corresponding Pi/Lambda/App children, whose bodies live under the same
+    // binders. Before reducing either side, try the same conversion relation
+    // one level down: corresponding Pi/Lambda/App children are convertible
+    // whenever the children are, so proving the children settles the parent
+    // without WHNF. This adds no rule; it is the congruence case of the stock
+    // comparison applied before reduction, and a bounded attempt that cannot
+    // settle the pair falls through to the stock path below. Typing already
+    // happened before `convert` is reached.
     fn convert(&self, left: &Term, right: &Term, depth: usize) -> Result<bool> {
+        if depth >= MAX_REDUCTION_DEPTH {
+            return Err("conversion depth limit exceeded".into());
+        }
+        if left.height().max(right.height()) <= CONGRUENCE_HEIGHT_LIMIT {
+            let started = self.budget.speculation.get().is_none();
+            if started {
+                self.budget.speculation.set(Some(CONGRUENCE_FUEL_LIMIT));
+            }
+            let mut budget = CONGRUENCE_PAIR_LIMIT;
+            let attempt = self.congruent(left, right, depth, &mut budget);
+            if started {
+                self.budget.speculation.set(None);
+            }
+            match attempt {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) if started && error == CONGRUENCE_FUEL_EXHAUSTED => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.convert_stock(left, right, depth)
+    }
+
+    // Bounded congruence. Returns `true` only when every corresponding pair is
+    // either the same atom or itself settled. At a pair whose heads differ, the
+    // stock comparison decides that pair; if it fails, the parent attempt fails
+    // and `convert` runs the stock path on the whole pair. Every inspected pair
+    // charges one tick, including the pair that reaches the limit or mismatches,
+    // so a failed attempt cannot hide unmetered work.
+    fn congruent(
+        &self,
+        left: &Term,
+        right: &Term,
+        depth: usize,
+        budget: &mut usize,
+    ) -> Result<bool> {
+        if *budget == 0 {
+            return Ok(false);
+        }
+        if depth >= MAX_REDUCTION_DEPTH {
+            return Err("conversion depth limit exceeded".into());
+        }
+        *budget -= 1;
+        self.budget.tick()?;
+        use Node::*;
+        match (&**left, &**right) {
+            (Var { index: a }, Var { index: b }) if a == b => Ok(true),
+            (Global { id: a }, Global { id: b }) if a == b => Ok(true),
+            (Universe { level: a }, Universe { level: b }) if a == b => Ok(true),
+            (Pi { domain: a, body: b }, Pi { domain: c, body: d })
+            | (Lambda { domain: a, body: b }, Lambda { domain: c, body: d })
+            | (
+                App {
+                    function: a,
+                    argument: b,
+                },
+                App {
+                    function: c,
+                    argument: d,
+                },
+            ) => Ok(self.congruent(a, c, depth + 1, budget)?
+                && self.congruent(b, d, depth + 1, budget)?),
+            _ => self.convert_stock(left, right, depth),
+        }
+    }
+
+    fn convert_stock(&self, left: &Term, right: &Term, depth: usize) -> Result<bool> {
         if depth >= MAX_REDUCTION_DEPTH {
             return Err("conversion depth limit exceeded".into());
         }
@@ -159,6 +275,9 @@ impl Kernel {
     }
 
     fn check(&self, locals: &mut Vec<Term>, term: &Term, expected: &Term) -> Result<()> {
+        // Both sides of this conversion were just given a type in `locals`:
+        // `infer` ran to completion on `term`, and `expected` is a domain or a
+        // declared type already checked in the same context.
         if self.convert(&self.infer(locals, term)?, expected, 0)? {
             Ok(())
         } else {
@@ -242,7 +361,7 @@ pub(crate) fn verify(bytes: &[u8], strict: bool) -> Result<Judgment> {
     }
     let mut kernel = Kernel {
         globals: BTreeMap::new(),
-        budget: Budget(Cell::new(MAX_WORK)),
+        budget: Budget::new(MAX_WORK),
     };
     for (position, declaration) in artifact.declarations.into_iter().enumerate() {
         use Declaration::*;
@@ -288,4 +407,251 @@ pub(crate) fn verify(bytes: &[u8], strict: bool) -> Result<Judgment> {
         assumptions,
         unverified_program_ref: artifact.program_ref,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kernel(work: usize) -> Kernel {
+        Kernel {
+            globals: BTreeMap::new(),
+            budget: Budget::new(work),
+        }
+    }
+
+    fn spent(kernel: &Kernel, work: usize) -> usize {
+        work - kernel.budget.remaining.get()
+    }
+
+    // `size` nodes: `f (f (... f))`, every leaf the same global.
+    fn chain(size: usize) -> Term {
+        let mut term = Term::global("f");
+        for _ in 1..size {
+            term = Term::new(Node::App {
+                function: term,
+                argument: Term::global("f"),
+            })
+            .unwrap();
+        }
+        term
+    }
+
+    fn app(function: Term, argument: Term) -> Term {
+        Term::new(Node::App { function, argument }).unwrap()
+    }
+
+    // A full binary tree of `F` applications, height `2 * depth + 1`.
+    fn tree(depth: usize) -> Term {
+        if depth == 0 {
+            return Term::global("Nat");
+        }
+        let child = tree(depth - 1);
+        app(app(Term::global("F"), child.clone()), child)
+    }
+
+    fn transparent(kernel: &mut Kernel, id: &str, ty: Term, body: Term) {
+        kernel.globals.insert(
+            id.into(),
+            Entry {
+                ty,
+                kind: Kind::Transparent(body),
+                dependencies: BTreeSet::new(),
+            },
+        );
+    }
+
+    #[test]
+    fn congruence_charges_one_tick_per_visited_pair() {
+        let kernel = kernel(1_000);
+        let term = chain(5);
+        assert!(kernel.convert(&term, &term, 0).unwrap());
+        // The attempt returns before WHNF and every visited pair was charged.
+        // `chain(n)` has 2n - 1 nodes: n App nodes and n Globals for n > 0.
+        assert_eq!(spent(&kernel, 1_000), 2 * 5 - 1);
+    }
+
+    #[test]
+    fn congruence_meters_a_failed_walk() {
+        let kernel = kernel(1_000);
+        let left = app(chain(4), Term::global("a"));
+        let right = app(chain(4), Term::global("b"));
+        let mut budget = CONGRUENCE_PAIR_LIMIT;
+        assert!(!kernel.congruent(&left, &right, 0, &mut budget).unwrap());
+        // The shared 2 * 4 - 1 prefix, the root pair, the inspected Global
+        // pair, and the two WHNF ticks that decide it.
+        assert_eq!(spent(&kernel, 1_000), 2 * 4 - 1 + 1 + 1 + 2);
+    }
+
+    #[test]
+    fn congruence_gives_up_at_the_pair_limit_and_falls_back() {
+        // Height 8 but 31 nodes, so the 24-pair budget runs out before the
+        // structure is proved. Exactly the budget leaves nothing for the stock
+        // path, which fails closed.
+        let exhausted = kernel(CONGRUENCE_PAIR_LIMIT);
+        let term = app(tree(3), tree(3));
+        let error = exhausted.convert(&term, &term, 0).unwrap_err();
+        assert!(error.contains("work limit exceeded"), "{error}");
+
+        // With room left, the stock path still decides the same conversion.
+        let kernel = kernel(100_000);
+        assert!(kernel.convert(&term, &term, 0).unwrap());
+        assert!(spent(&kernel, 100_000) > CONGRUENCE_PAIR_LIMIT);
+    }
+
+    #[test]
+    fn congruence_fails_closed_when_the_budget_is_exhausted() {
+        let kernel = kernel(3);
+        let term = chain(5);
+        let error = kernel.convert(&term, &term, 0).unwrap_err();
+        assert!(error.contains("work limit exceeded"), "{error}");
+    }
+
+    #[test]
+    fn congruence_keeps_the_conversion_depth_guard_first() {
+        let kernel = kernel(1_000);
+        let term = Term::global("f");
+        let error = kernel
+            .convert(&term, &term, MAX_REDUCTION_DEPTH)
+            .unwrap_err();
+        assert!(error.contains("conversion depth limit exceeded"), "{error}");
+        assert_eq!(spent(&kernel, 1_000), 0);
+    }
+
+    #[test]
+    fn congruence_compares_tags_indices_levels_and_full_identifiers() {
+        let kernel = kernel(100_000);
+        let var = Term::var(1);
+        let other_var = Term::var(0);
+        let universe = Term::universe(0);
+        let other_universe = Term::universe(1);
+        let global = Term::global("add");
+        let same_prefix = Term::global("add ");
+        let other_case = Term::global("Add");
+        let pi = Term::pi(Term::global("Nat"), var.clone()).unwrap();
+        let lambda = Term::new(Node::Lambda {
+            domain: Term::global("Nat"),
+            body: var.clone(),
+        })
+        .unwrap();
+        let other_lambda = Term::new(Node::Lambda {
+            domain: Term::global("Nat"),
+            body: other_var.clone(),
+        })
+        .unwrap();
+        let swapped = app(other_var.clone(), global.clone());
+
+        for (left, right) in [
+            (&var, &other_var),
+            (&universe, &other_universe),
+            (&global, &same_prefix),
+            (&global, &other_case),
+            (&pi, &lambda),
+            (&lambda, &other_lambda),
+            (&app(global.clone(), var.clone()), &swapped),
+        ] {
+            assert!(!kernel.convert(left, right, 0).unwrap());
+        }
+        assert!(kernel.convert(&var, &var, 0).unwrap());
+        assert!(kernel.convert(&universe, &universe, 0).unwrap());
+        assert!(kernel.convert(&global, &global, 0).unwrap());
+        assert!(kernel.convert(&lambda, &lambda, 0).unwrap());
+        assert!(kernel.convert(&pi, &pi, 0).unwrap());
+    }
+
+    #[test]
+    fn congruence_keeps_shadowed_binders_apart() {
+        let kernel = kernel(100_000);
+        // Under two corresponding binders, index 0 and index 1 mean different
+        // variables even though both terms are well scoped.
+        let inner = Term::pi(Term::global("Nat"), Term::var(1)).unwrap();
+        let outer = Term::pi(Term::global("Nat"), inner.clone()).unwrap();
+        let shifted = Term::pi(
+            Term::global("Nat"),
+            Term::pi(Term::global("Nat"), Term::var(0)).unwrap(),
+        )
+        .unwrap();
+        assert!(kernel.convert(&outer, &outer, 0).unwrap());
+        assert!(!kernel.convert(&outer, &shifted, 0).unwrap());
+        // Same shape, same indices, same domains: identical under the same
+        // extension of the local context.
+        assert!(kernel.convert(&shifted, &shifted, 0).unwrap());
+    }
+
+    #[test]
+    fn congruence_leaves_tall_terms_to_the_stock_path() {
+        // `chain(9)` is one level above the height limit. Its own congruence
+        // walk would cost exactly 2 * 9 - 1 ticks and settle it; the guard must
+        // refuse that walk, so a budget of that size reaches the stock path and
+        // fails closed.
+        let term = chain(9);
+        let exhausted = kernel(2 * 9 - 1);
+        let error = exhausted.convert(&term, &term, 0).unwrap_err();
+        assert!(error.contains("work limit exceeded"), "{error}");
+
+        // With room, the stock path settles it, and the height-eight child
+        // still gets the congruence shortcut: 2 WHNF ticks at the root, the
+        // 15-node child walk, and the 1-tick Global leaf.
+        let kernel = kernel(1_000);
+        assert!(kernel.convert(&term, &term, 0).unwrap());
+        assert_eq!(spent(&kernel, 1_000), 2 + (2 * 8 - 1) + 1);
+    }
+
+    #[test]
+    fn congruence_settles_an_application_without_unfolding_its_head() {
+        let mut kernel = kernel(100);
+        let nat = Term::global("Nat");
+        transparent(
+            &mut kernel,
+            "identity",
+            Term::pi(nat.clone(), nat.clone()).unwrap(),
+            Term::new(Node::Lambda {
+                domain: nat.clone(),
+                body: Term::var(0),
+            })
+            .unwrap(),
+        );
+        // `loop : Nat` unfolds to `loop zero`, then `loop zero zero`, without
+        // ever reaching a normal form. The conversion below must not unfold it.
+        transparent(
+            &mut kernel,
+            "loop",
+            nat,
+            app(Term::global("loop"), Term::global("zero")),
+        );
+        let left = app(
+            Term::global("loop"),
+            app(Term::global("identity"), Term::global("zero")),
+        );
+        let right = app(Term::global("loop"), Term::global("zero"));
+        assert!(kernel.convert(&left, &right, 0).unwrap());
+        assert!(spent(&kernel, 100) < 10);
+    }
+
+    #[test]
+    fn congruence_bounds_the_whole_speculative_computation() {
+        let mut kernel = kernel(1_000);
+        let nat = Term::global("Nat");
+        // A lambda that erases its argument, and a global whose unfolding
+        // grows without a normal form. The argument pair must not run the
+        // unbounded stock comparison inside the speculative attempt.
+        let erase = Term::new(Node::Lambda {
+            domain: nat.clone(),
+            body: nat.clone(),
+        })
+        .unwrap();
+        transparent(
+            &mut kernel,
+            "loop",
+            nat,
+            app(Term::global("loop"), Term::global("zero")),
+        );
+        let left = app(erase.clone(), Term::global("loop"));
+        let right = app(erase, Term::global("zero"));
+        assert!(kernel.convert(&left, &right, 0).unwrap());
+        // The attempt spent its fuel and was abandoned; the stock path then
+        // erased the argument. Everything remains charged.
+        assert!(spent(&kernel, 1_000) >= CONGRUENCE_FUEL_LIMIT);
+        assert!(spent(&kernel, 1_000) < CONGRUENCE_FUEL_LIMIT + 100);
+    }
 }

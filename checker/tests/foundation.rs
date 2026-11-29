@@ -276,7 +276,7 @@ fn malformed_unknown_and_no_legacy_fallback() {
 }
 
 #[test]
-fn exhausts_bytes_depth_and_kernel_work() {
+fn exhausts_bytes_and_depth_limits() {
     let mut artifact = fixture("dependent-identity");
     artifact["program_ref"] = json!(" ".repeat(1024 * 1024));
     check(&artifact, 1, "byte limit");
@@ -289,9 +289,12 @@ fn exhausts_bytes_depth_and_kernel_work() {
         run(&bytes, &["check", "--json", "-"]).status.code(),
         Some(1)
     );
+}
 
-    // Each unfolding duplicates a checked argument. Comparing the two
-    // neutral trees eventually spends the shared work budget.
+// Declarations 0..=21 of the exponential neutral-DAG stress family: `combine`
+// never reduces, so comparing its arguments can only spend the shared budget by
+// unfolding the `d` definitions. Returns the family term `d18 zero`.
+fn neutral_dag() -> (Value, Value) {
     let mut artifact = fixture("unreachable");
     let ds = artifact["declarations"].as_array_mut().unwrap();
     ds.truncate(1);
@@ -309,9 +312,146 @@ fn exhausts_bytes_depth_and_kernel_work() {
     }
     let a = app(global("d18"), global("zero"));
     ds.push(json!({"kind":"postulate","id":"P","type":{"tag":"pi","domain":nat,"body":universe(0)}, "origin":"Stress input"}));
+    (artifact, a)
+}
+
+#[test]
+fn conversion_congruence_accepts_the_previously_exhausted_identity() {
+    // With stock conversion this artifact spends the 250,000 work budget
+    // comparing `d18 zero` with itself, node by node down an exponential
+    // unfolding. Both sides are the same typed term, so the bounded
+    // congruence attempt settles each conversion in a few ticks.
+    let (mut artifact, a) = neutral_dag();
+    let ds = artifact["declarations"].as_array_mut().unwrap();
     ds.push(json!({"kind":"postulate","id":"witness","type":app(global("P"), a.clone()), "origin":"Stress input"}));
-    ds.push(
-        json!({"kind":"theorem","id":"result","type":app(global("P"), a),"body":global("witness")}),
+    ds.push(json!({"kind":"theorem","id":"result","type":app(global("P"), a.clone()),"body":global("witness")}));
+
+    let normal = run(
+        &serde_json::to_vec(&artifact).unwrap(),
+        &["check", "--json", "-"],
     );
-    check(&artifact, 1, "work limit");
+    assert_eq!(normal.status.code(), Some(0), "{normal:?}");
+    let verified: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(verified["target"], "result");
+    assert_eq!(verified["type"], app(global("P"), a.clone()));
+    assert_eq!(
+        verified["assumptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["P", "combine", "witness"]
+    );
+
+    // Strict mode still denies the postulates, with the identical judgment.
+    let denied = check(&artifact, 3, "");
+    assert_eq!(denied["status"], "policy_denied");
+    assert_eq!(denied["target"], verified["target"]);
+    assert_eq!(denied["type"], verified["type"]);
+    assert_eq!(denied["assumptions"], verified["assumptions"]);
+    assert_eq!(
+        denied["unverified_program_ref"],
+        verified["unverified_program_ref"]
+    );
+}
+
+#[test]
+fn conversion_of_dissimilar_shared_dags_is_settled_by_congruence() {
+    // `d18 (identity zero)` and `d18 zero` are definitionally equal. They never
+    // become syntactically identical, but every level has the same `d`
+    // application with convertible arguments, so the bounded congruence attempt
+    // settles the pair without unfolding the exponential tree.
+    let (mut artifact, a) = neutral_dag();
+    let ds = artifact["declarations"].as_array_mut().unwrap();
+    let nat = global("Nat");
+    ds.push(json!({"kind":"definition","id":"identity",
+        "type":{"tag":"pi","domain":nat,"body":nat},
+        "body":{"tag":"lambda","domain":nat,"body":var(0)}}));
+    let hidden = app(global("d18"), app(global("identity"), global("zero")));
+    ds.push(json!({"kind":"postulate","id":"witness","type":app(global("P"), hidden), "origin":"Stress input"}));
+    ds.push(
+        json!({"kind":"theorem","id":"result","type":app(global("P"), a.clone()),"body":global("witness")}),
+    );
+    let normal = run(
+        &serde_json::to_vec(&artifact).unwrap(),
+        &["check", "--json", "-"],
+    );
+    assert_eq!(normal.status.code(), Some(0), "{normal:?}");
+    let verified: Value = serde_json::from_slice(&normal.stdout).unwrap();
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(verified["target"], "result");
+    assert_eq!(verified["type"], app(global("P"), a.clone()));
+
+    // Strict mode still denies the postulates.
+    let denied = check(&artifact, 3, "");
+    assert_eq!(denied["status"], "policy_denied");
+    assert_eq!(denied["type"], verified["type"]);
+}
+
+#[test]
+fn conversion_congruence_keeps_ordinary_type_checking_first() {
+    // A body that looks like the expected type but is not a term of it must
+    // still be rejected: conversion compares the inferred type with the
+    // expected type, never the term with the type.
+    let mut artifact = fixture("unreachable");
+    artifact["declarations"][2]["body"] = global("Nat");
+    check(&artifact, 1, "type mismatch");
+
+    let mut artifact = fixture("unreachable");
+    let pi = json!({"tag":"pi","domain":global("Nat"),"body":global("Nat")});
+    artifact["declarations"][2]["type"] = pi.clone();
+    artifact["declarations"][2]["body"] = pi;
+    check(&artifact, 1, "type mismatch");
+}
+
+#[test]
+fn beta_and_iota_reduction_still_decide_conversion() {
+    // Beta: `(lambda x : U0. U0) Nat` is syntactically different from `U0`
+    // and only WHNF connects them; the body `Nat` has type `U0`.
+    let mut artifact = fixture("unreachable");
+    let beta_type = app(
+        json!({"tag":"lambda","domain":universe(0),"body":universe(0)}),
+        global("Nat"),
+    );
+    artifact["declarations"][2]["type"] = beta_type;
+    artifact["declarations"][2]["body"] = global("Nat");
+    check(&artifact, 0, "");
+
+    // The same shape with a different reduct still fails.
+    let mut artifact = fixture("unreachable");
+    let beta_type = app(
+        json!({"tag":"lambda","domain":universe(0),"body":universe(1)}),
+        global("Nat"),
+    );
+    artifact["declarations"][2]["type"] = beta_type;
+    artifact["declarations"][2]["body"] = global("Nat");
+    check(&artifact, 1, "type mismatch");
+
+    // Iota: the fixture's `partial (succ zero) (...)` type only reaches `Nat`
+    // through the recursor, and the body `zero` has type `Nat`.
+    let artifact = fixture("changing-index");
+    let result = check(&artifact, 0, "");
+    assert_eq!(result["target"], "reduces_to_nat");
+    assert_eq!(result["assumptions"], json!([]));
+}
+
+#[test]
+fn conversion_rejects_a_late_differing_subterm() {
+    // `R a b` and `R a c` share every node but the last argument. The
+    // reflexivity walk must reach that leaf and report a mismatch instead of
+    // accepting the shared prefix.
+    let mut artifact = fixture("unreachable");
+    let ds = artifact["declarations"].as_array_mut().unwrap();
+    let nat = global("Nat");
+    let r_ty = json!({"tag":"pi","domain":nat,"body":{"tag":"pi","domain":nat,"body":universe(0)}});
+    ds.insert(
+        1,
+        json!({"kind":"postulate","id":"R","type":r_ty, "origin":"Late mismatch input"}),
+    );
+    ds.push(json!({"kind":"postulate","id":"far","type":app(app(global("R"), global("zero")), app(global("succ"), global("zero"))), "origin":"Late mismatch input"}));
+    ds.push(json!({"kind":"theorem","id":"clash","type":app(app(global("R"), global("zero")), global("zero")),"body":global("far")}));
+    artifact["target"] = json!("clash");
+    check(&artifact, 1, "type mismatch");
 }
