@@ -37,6 +37,13 @@ fn pi(domain: Value, body: Value) -> Value {
     json!({"tag": "pi", "domain": domain, "body": body})
 }
 
+fn fixture(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/foundation")
+        .join(format!("{name}.json"));
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
 fn run(value: &Value, strict: bool) -> (i32, Value) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_logos"));
     command.current_dir(std::env::temp_dir()).arg("check");
@@ -212,6 +219,21 @@ fn the_clean_variant_has_no_assumptions_in_either_mode() {
         let (code, judgment) = run(&artifact, strict);
         assert_eq!(code, 0, "strict={strict}: {judgment}");
         assert_eq!(judgment["status"], "verified");
+        assert_eq!(judgment["assumptions"], json!([]));
+    }
+}
+
+#[test]
+fn a_zero_postulate_indexed_variant_is_verified_strictly() {
+    // Independently reported strict-clean regression: same exponential family,
+    // but an indexed `P` inductive and no postulates at all. The stock checker
+    // verifies it; the old probe exhausted the budget at declaration 16.
+    let artifact = fixture("closed-index-d12");
+    for strict in [false, true] {
+        let (code, judgment) = run(&artifact, strict);
+        assert_eq!(code, 0, "strict={strict}: {judgment}");
+        assert_eq!(judgment["status"], "verified");
+        assert_eq!(judgment["target"], "result");
         assert_eq!(judgment["assumptions"], json!([]));
     }
 }
