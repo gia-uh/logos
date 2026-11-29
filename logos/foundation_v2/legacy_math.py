@@ -55,6 +55,12 @@ def _registry():
 
         declarations += _addition_declarations() + _sequence_structural_law_declarations()
 
+    from .arithmetic_computational_signed import (
+        _declarations as _signed_order_declarations,
+    )
+
+    declarations += _signed_order_declarations()
+
     try:
         from .program_recursion import _recursion_declarations
     except ModuleNotFoundError as error:
