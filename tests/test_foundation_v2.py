@@ -286,6 +286,78 @@ def test_legacy_decimal_import_rejects_invalid_literals(literal):
         verify_artifact(bundle(node("eq", left=value, right=value), node("refl", term=value)))
 
 
+def test_legacy_closed_power_uses_exact_integer_conversion():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    base = node("add", left=node("int", value="1"), right=node("int", value="1"))
+    power = node("pow", base=base, exponent=256)
+    value = node("int", value=str(2**256))
+    target = node("eq", left=power, right=value)
+    verify_artifact(bundle(target, node("refl", term=power)), strict=True)
+
+
+def test_legacy_power_keeps_the_documented_repeated_product():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    x = node("symbol", id="x")
+    power = node("pow", base=x, exponent=2)
+    expanded = node("mul", left=node("mul", left=node("int", value="1"), right=x), right=x)
+    target = node("eq", left=power, right=expanded)
+    declarations = [{"id": "x", "name": "x", "sort": "int"}]
+    verify_artifact(bundle(target, node("refl", term=power), declarations=declarations),
+                    strict=True)
+
+
+def test_legacy_power_keeps_zero_exponent_and_negative_base():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    x = node("symbol", id="x")
+    zero_power = node("pow", base=x, exponent=0)
+    one = node("int", value="1")
+    declarations = [{"id": "x", "name": "x", "sort": "int"}]
+    verify_artifact(bundle(node("eq", left=zero_power, right=one),
+                           node("refl", term=zero_power), declarations=declarations),
+                    strict=True)
+
+    negative = node("pow", base=node("neg", operand=node("int", value="2")), exponent=3)
+    minus_eight = node("int", value="-8")
+    verify_artifact(bundle(node("eq", left=negative, right=minus_eight),
+                           node("refl", term=negative)), strict=True)
+
+
+def test_legacy_power_rejects_resource_exhaustion():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    x = node("symbol", id="x")
+    power = node("pow", base=x, exponent=161)
+    declarations = [{"id": "x", "name": "x", "sort": "int"}]
+    with pytest.raises(LogosProofError, match="power conversion exceeds resource limit"):
+        import_artifact(bundle(node("eq", left=power, right=power),
+                               node("refl", term=power), declarations=declarations))
+
+    closed = node("pow", base=node("int", value="2"), exponent=65_536)
+    with pytest.raises(LogosProofError, match="integer conversion exceeds resource limit"):
+        import_artifact(bundle(node("eq", left=closed, right=closed),
+                               node("refl", term=closed)))
+
+
+@pytest.mark.parametrize("exponent", [-1, 2**32])
+def test_legacy_power_rejects_out_of_domain_exponents(exponent):
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    x = node("symbol", id="x")
+    power = node("pow", base=x, exponent=exponent)
+    declarations = [{"id": "x", "name": "x", "sort": "int"}]
+    with pytest.raises(LogosProofError, match="invalid unsigned legacy integer"):
+        import_artifact(bundle(node("eq", left=power, right=power),
+                               node("refl", term=power), declarations=declarations))
+
+
+def test_legacy_power_rejects_a_wrong_closed_result():
+    pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
+    power = node("pow", base=node("int", value="2"), exponent=10)
+    target = node("eq", left=power, right=node("int", value="1024"))
+    verify_artifact(bundle(target, node("refl", term=power)), strict=True)
+    target["right"]["value"] = "1023"
+    with pytest.raises(LogosProofError, match="type mismatch"):
+        verify_artifact(bundle(target, node("refl", term=power)), strict=True)
+
+
 @pytest.mark.parametrize("op, sort, selected", [("first", "seq", "xs"), ("second", "int", "n")])
 def test_legacy_pair_projections_compute_under_universal_binders(op, sort, selected):
     pytest.importorskip("logos.foundation_v2.arithmetic_order_dual")
