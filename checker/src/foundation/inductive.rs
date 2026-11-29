@@ -110,6 +110,9 @@ impl Kernel {
                     }
                     for (parameter, argument) in args[..p].iter().enumerate() {
                         let uniform = local(parameter, context.len());
+                        // `argument` and `uniform` are both typed in the
+                        // constructor context, so identical syntax is the same
+                        // term for the reflexivity shortcut in `convert`.
                         if self.occurrences(argument, &id)? != 0
                             || !self.convert(argument, &uniform, 0)?
                         {
