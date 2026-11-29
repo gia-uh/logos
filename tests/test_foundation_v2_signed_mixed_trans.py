@@ -174,7 +174,30 @@ def test_archived_row39_reaches_the_providers(tmp_path):
     artifact = json.loads(receipt.artifact)
     target = artifact["declarations"][-1]
     assert target["id"] == artifact["target"] == "legacy.target"
+    # The direct proof keeps the exact statement and needs no neutral helper.
+    assert not any(item["id"].startswith("logic.checked")
+                   for item in artifact["declarations"])
     # The archived target closes over the bundle's unused Seq binder too.
+    domains = []
+    node = target["type"]
+    while node["tag"] == "pi":
+        domains.append(node["domain"])
+        node = node["body"]
+    assert [entry.get("id") for entry in domains[:4]] == ["Int", "Int", "Int", "Seq"]
+
+
+def test_archived_row54_inlines_its_single_use_lemma(tmp_path):
+    """The composed row proves the open target without a second closed copy."""
+    path = ("/home/apiad/Workspace/.playground/logos-core-audit-f637/"
+            "closed-lt_trans.json")
+    if not os.path.exists(path):
+        pytest.skip("archived row 54 is not present")
+    receipt = verify_artifact(open(path, "rb").read(), strict=True)
+    artifact = json.loads(receipt.artifact)
+    names = [item["id"] for item in artifact["declarations"]]
+    assert "derived_lt_trans" not in names
+    target = artifact["declarations"][-1]
+    assert target["id"] == artifact["target"] == "legacy.target"
     domains = []
     node = target["type"]
     while node["tag"] == "pi":

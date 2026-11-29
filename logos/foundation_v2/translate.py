@@ -98,6 +98,36 @@ def _spine(term):
 _PACKAGING_MIN_DECLARATIONS = 40
 
 
+def _beta_apply(body, arguments):
+    result = body
+    for argument in arguments:
+        if result["tag"] != "lambda":
+            break
+        result = w.instantiate(result["body"], argument)
+    return result
+
+
+def _inline_application(term, name, body):
+    """Substitute ``name`` applied to arguments with its body, beta reduced."""
+    count = 0
+
+    def visit(node):
+        nonlocal count
+        if node["tag"] == "app":
+            head, arguments = _spine(node)
+            if head["tag"] == "global" and head["id"] == name:
+                count += 1
+                return _beta_apply(body, arguments)
+            return {**node,
+                    "function": visit(node["function"]),
+                    "argument": visit(node["argument"])}
+        if node["tag"] in ("lambda", "pi"):
+            return {**node, "domain": visit(node["domain"]), "body": visit(node["body"])}
+        return node
+
+    return visit(term), count
+
+
 def _topological(order, dependencies, keys):
     emitted = []
     emitted_set = set()
@@ -743,6 +773,34 @@ class LegacyTranslator:
             for key, entry in self.declarations.items() if key != target
         }
 
+    def _inline_single_use_lemmas(self, target):
+        # A composed bundle proves its target by applying one closed derived
+        # lemma.  Checking the closed lemma and then applying it costs more
+        # than checking the same proof once in the open target context, so
+        # substitute a lemma that nothing else references and drop it.
+        if len(self.declarations) < _PACKAGING_MIN_DECLARATIONS:
+            return
+        selected = self.declarations[target]
+        body = selected["body"]
+        for name in list(self.declarations):
+            if name == target or name not in self._lemmas:
+                continue
+            candidate = self.declarations[name]
+            if candidate.get("kind") != "theorem":
+                continue
+            if name in _globals(selected["type"]):
+                continue
+            others = [entry for key, entry in self.declarations.items()
+                      if key not in {name, target}]
+            if name in _globals(others):
+                continue
+            inlined, count = _inline_application(body, name, candidate["body"])
+            if count != 1:
+                continue
+            body = inlined
+            del self.declarations[name]
+        self.declarations[target] = {**selected, "body": body}
+
     def _package(self, declarations, target):
         # The frozen checker shares one table across the whole artifact.  Large
         # artifacts press its fixed work budget, and the order in which the
@@ -829,7 +887,14 @@ class LegacyTranslator:
                 target += "."
         self._checked_theorem(target, bundle["proof"], self.formula(bundle["target"], self._scope))
         self._reuse_direct_theorem(target)
-        declarations = self._package(list(self.declarations.values()), target)
+        # Source-bound program evidence keeps its elaboration order: its
+        # obligations are replayed against the live source, and their order is
+        # fixed by that replay rather than by the chain budget.
+        if program_ref is None:
+            self._inline_single_use_lemmas(target)
+            declarations = self._package(list(self.declarations.values()), target)
+        else:
+            declarations = list(self.declarations.values())
         referenced = _globals(declarations)
         declarations = [
             {**item, "eliminators": [entry for entry in item["eliminators"]
