@@ -97,7 +97,6 @@ def test_wrong_signed_conclusion_is_rejected(tmp_path):
     declarations = _provider() + _declarations()
     original = _target("lt_trans")
     mutated = copy.deepcopy(original)
-    a, b, c = ({"tag": "var", "index": index} for index in (2, 1, 0))
     mutated["type"] = _pi(_INT, lambda x: _pi(_INT, lambda y: _pi(_INT, lambda z: _arrow(
         _int_lt(x, y), _arrow(_int_lt(y, z), _int_lt(x, x)),
     ))))
