@@ -32,6 +32,23 @@ impl Budget {
     }
 }
 
+// Sharing lives only for one verification. The guard drops the table on every
+// exit, including an unwind, so no Rc outlives the artifact that built it.
+struct Sharing;
+
+impl Sharing {
+    fn start() -> Self {
+        term::start_sharing();
+        Self
+    }
+}
+
+impl Drop for Sharing {
+    fn drop(&mut self) {
+        term::stop_sharing();
+    }
+}
+
 enum Kind {
     Transparent(Term),
     Theorem,
@@ -82,6 +99,13 @@ impl Kernel {
     fn convert(&self, left: &Term, right: &Term, depth: usize) -> Result<bool> {
         if depth >= MAX_REDUCTION_DEPTH {
             return Err("conversion depth limit exceeded".into());
+        }
+        // Both inputs have already been typed in the same bindings, and the
+        // recursion below only descends under corresponding binders. Exact
+        // identity is therefore syntactic equality, which is convertible, so
+        // the shortcut adds no rule and charges no logical work.
+        if left.is_same(right) {
+            return Ok(true);
         }
         let left = self.whnf(left.clone(), 0)?;
         let right = self.whnf(right.clone(), 0)?;
@@ -229,6 +253,7 @@ impl Kernel {
 }
 
 pub(crate) fn verify(bytes: &[u8], strict: bool) -> Result<Judgment> {
+    let _sharing = Sharing::start();
     if bytes.len() > MAX_BYTES {
         return Err("v2 artifact byte limit exceeded".into());
     }
@@ -288,4 +313,108 @@ pub(crate) fn verify(bytes: &[u8], strict: bool) -> Result<Judgment> {
         assumptions,
         unverified_program_ref: artifact.program_ref,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    fn kernel() -> Kernel {
+        Kernel {
+            globals: BTreeMap::new(),
+            budget: Budget(Cell::new(MAX_WORK)),
+        }
+    }
+
+    fn spent(kernel: &Kernel) -> usize {
+        MAX_WORK - kernel.budget.0.get()
+    }
+
+    fn pi(domain: Term, body: Term) -> Term {
+        Term::new(Node::Pi { domain, body }).unwrap()
+    }
+
+    #[test]
+    fn identity_shortcut_runs_after_the_depth_guard() {
+        let kernel = kernel();
+        let term = Term::var(0);
+        assert!(kernel.convert(&term, &term, 0).unwrap());
+        assert_eq!(spent(&kernel), 0, "a hit charges no logical work");
+        assert!(
+            kernel.convert(&term, &term, MAX_REDUCTION_DEPTH).is_err(),
+            "the depth guard still wins over identity"
+        );
+    }
+
+    #[test]
+    fn miss_pays_exactly_stock_fuel_and_hit_pays_none() {
+        let _sharing = Sharing::start();
+        let kernel = kernel();
+        // Long identifiers are deliberately not admitted, so these two terms
+        // are structurally equal but distinct: the miss path is the stock one.
+        let id = "z".repeat(129);
+        let left = Term::global(&id);
+        let right = Term::global(&id);
+        assert!(!left.is_same(&right));
+        assert!(kernel.convert(&left, &right, 0).unwrap());
+        assert_eq!(spent(&kernel), 2, "one whnf tick per side, as stock");
+        let before = spent(&kernel);
+        assert!(kernel.convert(&left, &left, 0).unwrap());
+        assert_eq!(spent(&kernel), before);
+    }
+
+    #[test]
+    fn compound_miss_walks_the_tree_on_the_stock_path() {
+        let _sharing = Sharing::start();
+        let kernel = kernel();
+        let left = pi(Term::var(0), Term::var(1));
+        let right = pi(Term::var(0), Term::var(1));
+        assert!(left.is_same(&right), "identical copies are canonical");
+        let before = spent(&kernel);
+        let other = pi(Term::var(0), Term::var(2));
+        assert!(!kernel.convert(&left, &other, 0).unwrap());
+        assert_eq!(spent(&kernel) - before, 4, "two whnf ticks, then one pair");
+    }
+
+    #[test]
+    fn deep_hit_inspects_no_subterm() {
+        let _sharing = Sharing::start();
+        let kernel = kernel();
+        let mut term = Term::var(0);
+        for _ in 0..100 {
+            term = pi(Term::var(0), term);
+        }
+        assert!(kernel.convert(&term, &term, 0).unwrap());
+        assert_eq!(spent(&kernel), 0);
+    }
+
+    #[test]
+    fn empty_budget_still_verifies_identity() {
+        let kernel = Kernel {
+            globals: BTreeMap::new(),
+            budget: Budget(Cell::new(0)),
+        };
+        let term = Term::var(0);
+        assert!(kernel.convert(&term, &term, 0).unwrap());
+        let other = Term::var(1);
+        assert!(kernel.convert(&term, &other, 0).is_err());
+    }
+
+    #[test]
+    fn sharing_is_released_on_unwind() {
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            let _sharing = Sharing::start();
+            assert!(term::sharing_active());
+            panic!("abandon the verification");
+        }));
+        assert!(unwound.is_err());
+        assert!(!term::sharing_active());
+    }
+
+    #[test]
+    fn verify_releases_sharing_on_an_early_error() {
+        assert!(verify(b"not json", false).is_err());
+        assert!(!term::sharing_active());
+    }
 }
