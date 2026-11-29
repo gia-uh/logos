@@ -17,20 +17,11 @@ and no postulate is introduced.
 """
 
 from .arithmetic import _app, _arrow, _lambda, _pi, _theorem
-from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE, _magnitude_literal
+from .arithmetic_compact import _INT, _MAGNITUDE, _POSITIVE
 from .arithmetic_computational_lex import (
-    _CHAIN_TRIPLES, _CHAIN_NAME, _chain, _declarations as _lex_declarations,
-    _nested,
+    _CHAIN_TRIPLES, _chain, _declarations as _lex_declarations, _nested,
 )
-from .arithmetic_order import _CMP, _EMPTY, _EQ, _GT, _LT, _TT, _UNIT, _absurd, _accept_lt
-
-
-def _name(left, middle, right):
-    return _app(_CHAIN_NAME[(left["id"], middle["id"], right["id"])])
-
-
-def _int_compare(a, b):
-    return _app("Int.compare", a, b)
+from .arithmetic_order import _CMP, _EMPTY, _TT, _UNIT, _absurd, _accept_lt
 
 
 def _int_lt(a, b):
@@ -47,14 +38,6 @@ def _nonneg(value):
 
 def _neg_succ(value):
     return _app("Int.negSucc", value)
-
-
-def _positive(value):
-    return _app("Magnitude.positive", value)
-
-
-def _zero():
-    return _magnitude_literal(0)
 
 
 def _chain_accept_term(p, q, r, value):

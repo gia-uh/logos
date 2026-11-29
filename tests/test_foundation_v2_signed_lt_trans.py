@@ -19,8 +19,7 @@ import subprocess
 import pytest
 
 from logos.foundation_v2.arithmetic import (
-    _app, _arrow, _arithmetic_declarations, _lambda, _pi, _required_declarations,
-    _theorem,
+    _arrow, _arithmetic_declarations, _pi, _required_declarations,
 )
 from logos.foundation_v2.arithmetic_compact import _INT
 from logos.foundation_v2.arithmetic_computational_signed import (
