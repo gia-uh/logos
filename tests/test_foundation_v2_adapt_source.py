@@ -11,7 +11,8 @@ import pytest
 
 from logos.__main__ import _explicit_source
 from logos.foundation_v2 import program_adapt
-from logos.foundation_v2.program_adapt import _audit_adapt, _prepare, _replay_adapt
+from logos.foundation_v2.programs import _source_obligations
+from logos.foundation_v2.program_adapt import _audit_adapt, _elaborate, _prepare, _replay_adapt
 from logos.portable import LogosProofError, verify_artifact
 
 
@@ -71,7 +72,9 @@ def test_archive_regenerates_the_exact_target_and_environment():
 
 
 def test_public_source_reaches_the_first_missing_obligation():
-    with pytest.raises(LogosProofError, match=r"loop0\.exit: .*linear combination"):
+    # The positive-addend law now closes loop0.exit's strict step; the combined
+    # native artifact runs into the installed checker's global work budget.
+    with pytest.raises(LogosProofError, match=r"loop0\.exit.*work limit"):
         verify_artifact(frozen_archive(), strict=True, source=adapt_function())
 
 
@@ -91,17 +94,15 @@ def test_each_obligation_reports_its_own_first_missing_dependency(checker):
     status = {name: (detail, digest) for name, detail, digest in rows}
     for verified in (
         "loop0.preserve", "loop0.variant_nonnegative", "main",
-        "division0.nonzero", "division2.nonzero",
+        "division0.nonzero", "division1.nonzero", "division2.nonzero",
     ):
         assert status[verified][0] == "verified"
         assert status[verified][1] is not None
-    # add_nonneg is a checked provider now; loop0.exit is the strict goal the
-    # non-strict law cannot close, and the division/equality gaps remain.
-    assert status["loop0.exit"][0] == (
-        "TranslationError: no checked native linear combination for the referenced premise"
-    )
+    # loop0.exit's strict step now translates through the checked positive-addend
+    # law.  Its combined native artifact reaches the installed checker's global
+    # work budget (250,000 units) before the target is checked.
+    assert "work limit exceeded" in status["loop0.exit"][0]
     assert "div_lt" in status["loop0.variant_decreases"][0]
-    assert "integer order premises" in status["division1.nonzero"][0]
 
 
 def test_source_copy_with_the_same_bytes_is_accepted(tmp_path):
@@ -190,13 +191,20 @@ def test_public_replay_does_not_claim_partial_success(checker):
 
 
 def _mutate_linear(node, mutate):
+    """Mutate the first linear witness that carries terms and stop."""
     if isinstance(node, dict):
         if node.get("tag") == "linear" and node.get("terms"):
             mutate(node)
             return 1
-        return sum(_mutate_linear(value, mutate) for value in node.values())
+        for value in node.values():
+            if _mutate_linear(value, mutate):
+                return 1
+        return 0
     if isinstance(node, list):
-        return sum(_mutate_linear(value, mutate) for value in node)
+        for value in node:
+            if _mutate_linear(value, mutate):
+                return 1
+        return 0
     return 0
 
 
@@ -248,3 +256,97 @@ def test_unmatched_operand_and_false_target_are_refused(monkeypatch, checker):
     status = _audit_mutated_preserve(monkeypatch, checker, mutate)
     assert status["loop0.preserve"] != "verified"
     assert "linear combination" in status["loop0.preserve"]
+
+
+def _audit_mutated_obligation(monkeypatch, checker, name, mutate):
+    executable, cwd = checker
+    original = json.loads(frozen_archive())
+    changed = 0
+    for item in original["programs"][0]["obligations"]:
+        if item["id"] == name:
+            changed = _mutate_linear(item["proof"], mutate)
+    assert changed == 1
+    mutated = json.dumps(original).encode()
+    monkeypatch.setattr(program_adapt, "_ARCHIVE", sha256(mutated).hexdigest())
+    rows = _audit_adapt(adapt_function(), mutated, checker=executable, cwd=cwd)
+    return {name: detail for name, detail, _ in rows}
+
+
+def test_positive_literal_law_requires_a_positive_offset(monkeypatch, checker):
+    def mutate(proof):
+        proof["conclusion"]["right"]["right"] = {"tag": "int", "value": "0"}
+
+    status = _audit_mutated_obligation(monkeypatch, checker, "loop0.exit", mutate)
+    assert status["loop0.exit"] != "verified"
+    assert "linear combination" in status["loop0.exit"]
+
+
+def test_positive_literal_law_requires_a_positive_literal(monkeypatch, checker):
+    def mutate(proof):
+        proof["conclusion"]["right"]["right"] = {"tag": "int", "value": "-38"}
+
+    status = _audit_mutated_obligation(monkeypatch, checker, "loop0.exit", mutate)
+    assert status["loop0.exit"] != "verified"
+    assert "linear combination" in status["loop0.exit"]
+
+
+def test_positive_literal_law_requires_a_unit_coefficient(monkeypatch, checker):
+    def mutate(proof):
+        proof["terms"][0]["coefficient"] = "-1"
+
+    status = _audit_mutated_obligation(monkeypatch, checker, "loop0.exit", mutate)
+    assert status["loop0.exit"] != "verified"
+    assert "negative linear coefficients" in status["loop0.exit"]
+
+
+def test_positive_literal_law_requires_the_cited_binder(monkeypatch, checker):
+    def mutate(proof):
+        proof["terms"][0]["binder"] = "a3"
+
+    status = _audit_mutated_obligation(monkeypatch, checker, "loop0.exit", mutate)
+    assert status["loop0.exit"] != "verified"
+    assert "linear combination" in status["loop0.exit"]
+
+
+def _mutated_division1_goal(mutate):
+    import dataclasses
+    from logos.expr import Eq, ForallNode, Implies, Not
+
+    theorem, _, _ = _prepare(adapt_function(), frozen_archive())
+    plan, = _source_obligations(theorem)
+
+    def rebuild(node):
+        if isinstance(node, ForallNode):
+            return dataclasses.replace(node, body=rebuild(node.body))
+        if isinstance(node, Implies):
+            return dataclasses.replace(node, consequent=rebuild(node.consequent))
+        if isinstance(node, Not):
+            return dataclasses.replace(node, operand=rebuild(node.operand))
+        if isinstance(node, Eq):
+            return mutate(node)
+        return node
+
+    return rebuild(plan.conditions["division1.nonzero"]), plan.source_ref, {}
+
+
+def test_division1_wrong_equality_is_refused():
+    import dataclasses
+    goal, source_ref, archived = _mutated_division1_goal(
+        lambda eq: dataclasses.replace(eq, right=type(eq.right)(1)),
+    )
+    with pytest.raises(Exception, match="integer order premises"):
+        _elaborate("division1.nonzero", goal, source_ref, archived)
+
+
+def test_division1_zero_offset_is_refused():
+    import dataclasses
+    from logos.expr import Add, Lit
+
+    def mutate(eq):
+        left = eq.left
+        assert isinstance(left, Add)
+        return dataclasses.replace(eq, left=dataclasses.replace(left, right=Lit(0)))
+
+    goal, source_ref, archived = _mutated_division1_goal(mutate)
+    with pytest.raises(Exception):
+        _elaborate("division1.nonzero", goal, source_ref, archived)

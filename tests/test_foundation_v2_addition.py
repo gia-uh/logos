@@ -7,6 +7,7 @@ right-addend view it consumes, and the strict mutant the ``0 + 0`` instance
 refuses.
 """
 
+import copy
 import json
 import os
 import shutil
@@ -21,6 +22,7 @@ from logos.foundation_v2.arithmetic import (
 )
 from logos.foundation_v2.arithmetic_addition import (
     _add_nonneg, _add_nonneg_for, _addition_declarations, _le_zero,
+    _positive_addend_declarations,
 )
 from logos.foundation_v2.arithmetic_compact import _int_literal
 from logos.foundation_v2.arithmetic_division import _division_declarations
@@ -157,3 +159,52 @@ def test_zero_plus_zero_is_not_positive(tmp_path):
     receipt = json.loads(result.stdout)
     assert receipt["status"] == "verified"
     assert receipt["assumptions"] == []
+
+
+def _positive_prelude(*roots):
+    return _required_declarations(
+        _arithmetic_declarations() + _order_declarations()
+        + _division_declarations() + _multiplication_declarations()
+        + _addition_declarations()
+        + _positive_addend_declarations(1)
+        + _positive_addend_declarations(2)
+        + _positive_addend_declarations(38)
+        + _positive_addend_declarations(64),
+        roots,
+    )
+
+
+@pytest.mark.parametrize("value", [1, 2, 38, 64])
+@pytest.mark.parametrize("strict", [False, True])
+def test_positive_literal_addend_law_checks(tmp_path, value, strict):
+    target = _positive_addend_declarations(value)[-1]
+    declarations = _positive_prelude(target["id"])
+    assert declarations[-1] == target
+    result = _replay(tmp_path, declarations[:-1], target, strict=strict)
+    assert result.returncode == 0, result.stderr
+    receipt = json.loads(result.stdout)
+    assert receipt["status"] == "verified"
+    assert receipt["assumptions"] == []
+
+
+def test_positive_literal_law_rejects_a_changed_offset(tmp_path):
+    target = copy.deepcopy(_positive_addend_declarations(38)[-1])
+    target["type"] = _pi(_INT, lambda a: _pi(
+        _le_zero(a), lambda _: _app("Int.lt", _int_literal(0), a),
+    ))
+    declarations = _positive_prelude(target["id"])
+    others = [item for item in declarations if item["id"] != target["id"]]
+    result = _replay(tmp_path, others, target, strict=True)
+    assert result.returncode != 0
+
+
+def test_positive_literal_law_is_not_a_published_core_law():
+    for value in (1, 38, 64):
+        assert _positive_addend_declarations(value)[-1]["id"] not in LAWS
+
+
+@pytest.mark.parametrize("name", ["joinDigitPositive", "joinDigitSuccPositive"])
+def test_positive_digit_helpers_check(tmp_path, name):
+    declarations = _positive_prelude(name)
+    target = next(item for item in declarations if item["id"] == name)
+    assert _replay(tmp_path, [item for item in declarations if item["id"] != name], target).returncode == 0
