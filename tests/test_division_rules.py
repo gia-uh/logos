@@ -8,8 +8,9 @@ import pytest
 import logos
 from logos import tactics as t
 from logos.core_laws import law_statement
-from logos.expr import Div, Implies, Le, Lit, Lt, Mul, Var
+from logos.expr import Div, Eq, ForallNode, Implies, Le, Lit, Lt, Mul, Var
 from logos.goal import Goal
+from logos.kernel import Refl
 from logos.helpers import structural_eq
 from logos.portable import artifact_bytes, statement_declarations
 from logos.runner import run
@@ -84,3 +85,82 @@ def test_the_halve_certificate_verifies_strictly(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert "Verified with 0 custom axioms" in result.stdout
+
+@logos.theorem(about=halve)
+def halve_trivially_true(n, flag, *, result):
+    return logos.program_contract(
+        requires=(Lit(0) <= n),
+        ensures=(Lit(0) == Lit(0)),
+        invariant=(Lit(0) <= n),
+        variant=n,
+    )
+
+
+def _contract_body(statement):
+    body = statement
+    while isinstance(body, ForallNode):
+        body = body.body
+    return body
+
+
+@requires_checker
+def test_a_trivial_ensures_keeps_the_call_implication(tmp_path):
+    # The postcondition 0 = 0 must stay behind the equality with the call.
+    # Dropping the implication would assert every result equals halve(n, flag).
+    halve_trivially_true.check()
+    assert halve_trivially_true.certified
+    body = _contract_body(halve_trivially_true.statement)
+    assert isinstance(body, Implies)
+    assert isinstance(body.consequent, Implies)
+    assert structural_eq(body.consequent.consequent, Eq(Lit(0), Lit(0)))
+
+    artifact = tmp_path / "trivial_ensures.logos"
+    logos.export_proof(halve_trivially_true, artifact)
+    result = subprocess.run(
+        [CHECKER, "check", "--strict", str(artifact)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Verified with 0 custom axioms" in result.stdout
+
+
+@requires_checker
+def test_literal_division_floors_like_python():
+    cases = [(-7, 2, -4), (7, -2, -4), (-7, -2, 3), (7, 2, 3), (-1, 2, -1), (1, -2, -1)]
+    for dividend, divisor, quotient in cases:
+        theorem = logos.Theorem(
+            Eq(Div(Lit(dividend), Lit(divisor)), Lit(quotient)),
+            name=f"floor_{dividend}_{divisor}",
+        )
+        logos.check(theorem.proof(lambda goal: Refl(Lit(quotient))))
+
+    for dividend, divisor, truncated in [(-7, 2, -3), (7, -2, -3), (-1, 2, 0), (1, -2, 0)]:
+        theorem = logos.Theorem(
+            Eq(Div(Lit(dividend), Lit(divisor)), Lit(truncated)),
+            name=f"truncated_{dividend}_{divisor}",
+        )
+        with pytest.raises(logos.LogosProofError, match="proof conclusion mismatch"):
+            logos.check(theorem.proof(lambda goal: Refl(Lit(truncated))))
+
+
+@requires_checker
+def test_floor_literal_division_replays_strictly(tmp_path):
+    theorem = logos.Theorem(Eq(Div(Lit(-7), Lit(2)), Lit(-4)), name="floor_negative")
+    logos.check(theorem.proof(lambda goal: Refl(Lit(-4))))
+    artifact = tmp_path / "floor.logos"
+    logos.export_proof(theorem, artifact)
+    result = subprocess.run(
+        [CHECKER, "check", "--strict", str(artifact)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Verified with 0 custom axioms" in result.stdout
+
+
+@requires_checker
+def test_a_literal_divisor_of_zero_is_refused():
+    theorem = logos.Theorem(Eq(Div(Lit(1), Lit(0)), Lit(0)), name="literal_zero")
+    with pytest.raises(logos.LogosProofError, match="integer division by zero"):
+        logos.check(theorem.proof(lambda goal: Refl(Lit(0))))
