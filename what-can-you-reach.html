@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en" data-scheme-default="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What Can You Reach? · Logos</title>
+<script>(function(){var d=document.documentElement,m=d.dataset.schemeDefault||'auto';try{m=localStorage.getItem('scriptorium-scheme')||m}catch(e){}d.dataset.schemeMode=m;d.dataset.scheme=m==='auto'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):m})()</script>
+<meta name="description" content="The graph below has six vertices and five directed edges. Two questions have answers of different shapes. Can the start reach the goal? If so, a path is…">
+<meta property="og:title" content="What Can You Reach?">
+<meta property="og:type" content="website">
+<meta property="og:description" content="The graph below has six vertices and five directed edges. Two questions have answers of different shapes. Can the start reach the goal? If so, a path is…">
+<link rel="canonical" href="https://logos.uhgia.org/what-can-you-reach.html">
+<meta property="og:url" content="https://logos.uhgia.org/what-can-you-reach.html">
+<link rel="stylesheet" href="docs.css">
+<script src="docs.js" defer></script>
+</head>
+<body class="docs typo-docs" data-copy="Copy" data-copied="Copied" style="--docs-output-label: 'Output'">
+<header class="topbar">
+<button class="menu" type="button" aria-label="Menu" aria-expanded="false">☰</button>
+<a class="site-title" href="index.html"><span>Logos</span></a>
+<div class="search"><input type="search" placeholder="Search" aria-label="Search" autocomplete="off"><div class="search-results" data-none="No results" hidden></div></div>
+<button class="scheme" type="button" aria-label="Colour scheme" title="Colour scheme"></button>
+<a class="source repo" href="https://github.com/gia-uh/logos" title="Source" data-github="gia-uh/logos"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.6 7.6 0 0 1 8 3.87c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span class="repo-name">gia-uh/logos<small class="repo-facts" hidden></small></span></a>
+</header>
+<div class="layout">
+<nav class="sidebar" aria-label="Contents"><ul><li><a href="introduction.html">Introduction</a></li><li><a href="quick-start.html">Quick Start</a></li><li><a href="writing-your-first-proof.html">Writing Your First Proof</a></li><li><a href="facts-that-hold-together.html">Facts That Hold Together</a></li><li><a href="when-a-proof-splits-in-two.html">When a Proof Splits in Two</a></li><li><a href="witnesses-and-their-scope.html">Witnesses and Their Scope</a></li><li><a href="definitions-that-unfold-lemmas-you-can-name.html">Definitions That Unfold, Lemmas You Can Name</a></li><li><a href="even-odd-and-what-divides-means.html">Even, Odd, and What Divides Means</a></li><li><a href="what-divides-two-neighbours.html">What Divides Two Neighbours</a></li><li><a href="induction-that-builds-a-factorial.html">Induction That Builds a Factorial</a></li><li><a href="the-smallest-divisor.html">The Smallest Divisor</a></li><li><a href="one-more-prime-always.html">One More Prime, Always</a></li><li><a href="binary-search-all-the-way-down.html">Binary Search, All the Way Down</a></li><li><a href="a-contract-on-code-that-ships.html">A Contract on Code That Ships</a></li><li><a href="can-two-clients-hold-the-lock.html">Can Two Clients Hold the Lock?</a></li><li><a href="will-the-request-be-acknowledged.html">Will the Request Be Acknowledged?</a></li><li><a href="what-can-you-reach.html" aria-current="page">What Can You Reach?</a><ul class="sections"><li><a href="#choose-the-two-witnesses-before-the-code">Choose the two witnesses before the code</a></li><li><a href="#the-graph-is-an-explicit-table">The graph is an explicit table</a></li><li><a href="#the-search-returns-a-witness">The search returns a witness</a></li><li><a href="#an-unreachable-answer-is-a-closed-set">An unreachable answer is a closed set</a></li><li><a href="#export-evidence-that-binds-the-claim">Export evidence that binds the claim</a></li><li><a href="#the-order-invariant-checked-once">The order invariant, checked once</a></li><li><a href="#a-mutation-that-opens-a-route">A mutation that opens a route</a></li><li><a href="#when-a-step-fails">When a step fails</a></li><li><a href="#what-the-certificate-binds-and-what-it-does-not">What the certificate binds, and what it does not</a></li><li><a href="#exit-exercise">Exit exercise</a></li><li><a href="#instructor-solution">Instructor solution</a></li></ul></li><li><a href="extend-the-checked-language-with-a-domain.html">Extend the Checked Language with a Domain</a></li><li><a href="public-api-reference.html">Public API Reference</a></li></ul></nav>
+<main>
+<section style="counter-reset: chapter 16 part 0 figure 0 audio 0" class="docs-page chapter"><div class="unit"><h1 id="what-can-you-reach">What Can You Reach?</h1>
+</div><div class="unit"><p>The graph below has six vertices and five directed edges. Two questions have
+answers of different shapes. Can the start reach the goal? If so, a path is
+enough. Can the start reach the island? If not, a single path cannot show it,
+because every path you try is merely one failed attempt. You need a set of
+vertices that traps the search: it contains the start, excludes the island and
+has no edge leaving it.</p>
+</div><div class="unit"><p>Breadth-first search answers both questions on the same graph. When it finds
+the target it returns a shortest path. When it exhausts the graph it returns
+exactly the vertices it visited, which is a closed set containing the start and
+excluding the target. The chapter turns either answer into portable evidence
+and checks it with the Rust verifier.</p>
+</div><div class="unit"><p><strong>Prerequisites.</strong> Chapters 6 and 13: definitions, checked lemmas and the
+difference between a Python search and a checked certificate.</p>
+</div><div class="unit"><p><strong>Outcomes.</strong> You will declare explicit vertices and edges, ask one search for
+both kinds of witness, replay a path and a closed separator, export and verify
+both certificates, check a path-order lemma, and see a mutation that invalidates
+an old answer.</p>
+</div><div class="unit"><h2 id="choose-the-two-witnesses-before-the-code">Choose the two witnesses before the code<a class="anchor" href="#choose-the-two-witnesses-before-the-code">#</a></h2>
+</div><div class="unit"><p>Write down your answers before running anything.</p>
+</div><div class="unit"><ol>
+<li>Find a path from <code>start</code> to <code>goal</code>. There is more than one.</li>
+<li>Find a set of vertices that contains <code>start</code>, does not contain <code>island</code> and
+contains every successor of every vertex in the set. The set proves that no
+legal path reaches <code>island</code>.</li>
+</ol>
+</div><div class="unit"><p>Check the second answer edge by edge. If a member has a successor outside the
+set, the argument has a hole. Keep your two answers beside the code below and
+compare them with what the search returns.</p>
+</div><div class="unit"><h2 id="the-graph-is-an-explicit-table">The graph is an explicit table<a class="anchor" href="#the-graph-is-an-explicit-table">#</a></h2>
+</div><div class="unit"><p>The fixture declares the universe, the edge set and an optional rank for every
+vertex. Nothing is inferred from a picture or from the edge list's order.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-file">examples/graph_reachability.py · L1–43</span><span class="code-src"><div class="hl"><pre><span></span><span class="sd">"""The explicit finite graph used by the reachability chapter.</span>
+
+<span class="sd">The module is importable on its own and contains no prose-only setup.  The</span>
+<span class="sd">chapter imports it as ``examples.graph_reachability``; the demo driver beside</span>
+<span class="sd">it runs the same declarations from a checkout or an installed wheel.</span>
+<span class="sd">"""</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">logos.domains.graphs</span><span class="w"> </span><span class="kn">import</span> <span class="n">DirectedGraph</span>
+
+<span class="n">START</span> <span class="o">=</span> <span class="s2">"start"</span>
+<span class="n">LEFT</span> <span class="o">=</span> <span class="s2">"left"</span>
+<span class="n">RIGHT</span> <span class="o">=</span> <span class="s2">"right"</span>
+<span class="n">GOAL</span> <span class="o">=</span> <span class="s2">"goal"</span>
+<span class="n">ISLAND</span> <span class="o">=</span> <span class="s2">"island"</span>
+<span class="n">LOOP</span> <span class="o">=</span> <span class="s2">"loop"</span>
+
+<span class="n">VERTICES</span> <span class="o">=</span> <span class="p">(</span><span class="n">START</span><span class="p">,</span> <span class="n">LEFT</span><span class="p">,</span> <span class="n">RIGHT</span><span class="p">,</span> <span class="n">GOAL</span><span class="p">,</span> <span class="n">ISLAND</span><span class="p">,</span> <span class="n">LOOP</span><span class="p">)</span>
+<span class="n">EDGES</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="p">(</span><span class="n">START</span><span class="p">,</span> <span class="n">LEFT</span><span class="p">),</span>
+    <span class="p">(</span><span class="n">START</span><span class="p">,</span> <span class="n">RIGHT</span><span class="p">),</span>
+    <span class="p">(</span><span class="n">LEFT</span><span class="p">,</span> <span class="n">GOAL</span><span class="p">),</span>
+    <span class="p">(</span><span class="n">RIGHT</span><span class="p">,</span> <span class="n">GOAL</span><span class="p">),</span>
+    <span class="p">(</span><span class="n">LOOP</span><span class="p">,</span> <span class="n">LOOP</span><span class="p">),</span>
+<span class="p">)</span>
+<span class="n">RANKS</span> <span class="o">=</span> <span class="p">{</span><span class="n">START</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span> <span class="n">LEFT</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="n">RIGHT</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="n">GOAL</span><span class="p">:</span> <span class="mi">2</span><span class="p">,</span> <span class="n">ISLAND</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span> <span class="n">LOOP</span><span class="p">:</span> <span class="mi">0</span><span class="p">}</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">example_graph</span><span class="p">(</span><span class="o">*</span><span class="p">,</span> <span class="n">route_to_island</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DirectedGraph</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Build the chapter graph, optionally opening a route to the island."""</span>
+    <span class="n">edges</span> <span class="o">=</span> <span class="n">EDGES</span> <span class="o">+</span> <span class="p">(((</span><span class="n">START</span><span class="p">,</span> <span class="n">ISLAND</span><span class="p">),)</span> <span class="k">if</span> <span class="n">route_to_island</span> <span class="k">else</span> <span class="p">())</span>
+    <span class="k">return</span> <span class="n">DirectedGraph</span><span class="p">(</span><span class="n">VERTICES</span><span class="p">,</span> <span class="n">edges</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="n">RANKS</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">ordered_graph</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">DirectedGraph</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""The same vertices without the loop, where every edge raises the rank."""</span>
+    <span class="k">return</span> <span class="n">DirectedGraph</span><span class="p">(</span>
+        <span class="n">VERTICES</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">edge</span> <span class="k">for</span> <span class="n">edge</span> <span class="ow">in</span> <span class="n">EDGES</span> <span class="k">if</span> <span class="n">edge</span> <span class="o">!=</span> <span class="p">(</span><span class="n">LOOP</span><span class="p">,</span> <span class="n">LOOP</span><span class="p">)),</span> <span class="n">order</span><span class="o">=</span><span class="n">RANKS</span>
+    <span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">goal_answer</span><span class="p">(</span><span class="n">graph</span><span class="p">:</span> <span class="n">DirectedGraph</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The search answer for the goal: a shortest path from the start."""</span>
+    <span class="k">return</span> <span class="p">(</span><span class="n">graph</span> <span class="ow">or</span> <span class="n">example_graph</span><span class="p">())</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">START</span><span class="p">,</span> <span class="n">GOAL</span><span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">island_answer</span><span class="p">(</span><span class="n">graph</span><span class="p">:</span> <span class="n">DirectedGraph</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The search answer for the island: a separating vertex subset."""</span>
+    <span class="k">return</span> <span class="p">(</span><span class="n">graph</span> <span class="ow">or</span> <span class="n">example_graph</span><span class="p">())</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">START</span><span class="p">,</span> <span class="n">ISLAND</span><span class="p">)</span>
+</pre></div>
+</span></div></div><div class="unit"><p><code>DirectedGraph</code> rejects a duplicate vertex, an edge endpoint outside the
+universe and an incomplete order. <code>GraphPath</code> is a nonempty tuple of vertices.
+<code>Reachability</code> carries exactly one witness: a <code>path</code> for a reachable target or
+a <code>separator</code> for an unreachable one.</p>
+</div><div class="unit"><h2 id="the-search-returns-a-witness">The search returns a witness<a class="anchor" href="#the-search-returns-a-witness">#</a></h2>
+</div><div class="unit"><p><code>explain</code> runs a breadth-first search in universe order. On the goal it returns
+the three-vertex path through <code>left</code>; on the island it returns the visited set.
+The isolated island is a declared vertex, so the separator can talk about it
+even though no edge touches it. Breadth-first search happens to return a
+shortest path here, but shortestness is not what the certificate proves. It
+proves that the particular path it replayed exists. A longer legal path would
+be a different certificate for the same query.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">examples.graph_reachability</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">GOAL</span><span class="p">,</span> <span class="n">ISLAND</span><span class="p">,</span> <span class="n">LEFT</span><span class="p">,</span> <span class="n">LOOP</span><span class="p">,</span> <span class="n">START</span><span class="p">,</span> <span class="n">example_graph</span><span class="p">,</span> <span class="n">goal_answer</span><span class="p">,</span> <span class="n">island_answer</span><span class="p">,</span>
+<span class="p">)</span>
+
+<span class="n">graph</span> <span class="o">=</span> <span class="n">example_graph</span><span class="p">()</span>
+<span class="n">goal</span> <span class="o">=</span> <span class="n">goal_answer</span><span class="p">(</span><span class="n">graph</span><span class="p">)</span>
+<span class="n">island</span> <span class="o">=</span> <span class="n">island_answer</span><span class="p">(</span><span class="n">graph</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"goal path:"</span><span class="p">,</span> <span class="s2">" -&gt; "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">goal</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">vertices</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"island separator:"</span><span class="p">,</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">island</span><span class="o">.</span><span class="n">separator</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"isolated island is declared:"</span><span class="p">,</span> <span class="n">ISLAND</span> <span class="ow">in</span> <span class="n">graph</span><span class="o">.</span><span class="n">vertices</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"loop reaches itself in zero edges:"</span><span class="p">,</span> <span class="n">graph</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">LOOP</span><span class="p">,</span> <span class="n">LOOP</span><span class="p">)</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">vertices</span><span class="p">)</span>
+</pre></div>
+</span></div></div><div class="unit"><p>goal path: start -&gt; left -&gt; goal
+island separator: ['goal', 'left', 'right', 'start']
+isolated island is declared: True
+loop reaches itself in zero edges: ('loop',)</p>
+</div><div class="unit"><p>A zero-edge path is the one-vertex path <code>(vertex,)</code>. It is how the API states
+that a vertex reaches itself. The loop vertex also has an explicit self-edge,
+but the zero-edge answer is found before any edge is followed.</p>
+</div><div class="unit"><p><code>replay</code> checks the claim the search made. It requires the exact source and
+target, then checks every vertex and every successive pair.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">logos.domains.graphs</span><span class="w"> </span><span class="kn">import</span> <span class="n">GraphPath</span>
+
+<span class="n">checked</span> <span class="o">=</span> <span class="n">graph</span><span class="o">.</span><span class="n">replay</span><span class="p">(</span><span class="n">goal</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="n">START</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">GOAL</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"checked path:"</span><span class="p">,</span> <span class="s2">" -&gt; "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">checked</span><span class="o">.</span><span class="n">vertices</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"zero-edge self:"</span><span class="p">,</span> <span class="n">graph</span><span class="o">.</span><span class="n">replay</span><span class="p">(</span><span class="n">GraphPath</span><span class="p">((</span><span class="n">START</span><span class="p">,)),</span> <span class="n">source</span><span class="o">=</span><span class="n">START</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">START</span><span class="p">))</span>
+<span class="k">for</span> <span class="n">broken</span> <span class="ow">in</span> <span class="p">(</span><span class="n">GraphPath</span><span class="p">((</span><span class="n">START</span><span class="p">,</span> <span class="n">GOAL</span><span class="p">)),</span> <span class="n">GraphPath</span><span class="p">((</span><span class="n">START</span><span class="p">,</span> <span class="n">LEFT</span><span class="p">))):</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">graph</span><span class="o">.</span><span class="n">replay</span><span class="p">(</span><span class="n">broken</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="n">START</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">GOAL</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"rejected:"</span><span class="p">,</span> <span class="n">error</span><span class="p">)</span>
+</pre></div>
+</span></div></div><div class="unit"><p>checked path: start -&gt; left -&gt; goal
+zero-edge self: GraphPath(vertices=('start',))
+rejected: path step 1 'start' -&gt; 'goal' is not an edge
+rejected: path ends at 'left', not 'goal'</p>
+</div><div class="unit"><p>The first broken path skips the middle vertex, so its only step is not an edge.
+The second reaches <code>left</code>, not <code>goal</code>, so it has the wrong endpoint even though
+its step is legal.</p>
+</div><div class="unit"><h2 id="an-unreachable-answer-is-a-closed-set">An unreachable answer is a closed set<a class="anchor" href="#an-unreachable-answer-is-a-closed-set">#</a></h2>
+</div><div class="unit"><p><code>separates</code> checks the three conditions that make a separator an argument. It
+does not search. It rejects a set that misses the start, includes the target or
+leaves a successor outside.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="n">closed</span> <span class="o">=</span> <span class="n">graph</span><span class="o">.</span><span class="n">separates</span><span class="p">(</span>
+    <span class="p">{</span><span class="s2">"start"</span><span class="p">,</span> <span class="s2">"left"</span><span class="p">,</span> <span class="s2">"right"</span><span class="p">,</span> <span class="s2">"goal"</span><span class="p">},</span> <span class="n">source</span><span class="o">=</span><span class="n">START</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">ISLAND</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"closed separator:"</span><span class="p">,</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">closed</span><span class="p">))</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">graph</span><span class="o">.</span><span class="n">separates</span><span class="p">({</span><span class="s2">"start"</span><span class="p">,</span> <span class="s2">"left"</span><span class="p">,</span> <span class="s2">"right"</span><span class="p">},</span> <span class="n">source</span><span class="o">=</span><span class="n">START</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">ISLAND</span><span class="p">)</span>
+<span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"omitted successor:"</span><span class="p">,</span> <span class="n">error</span><span class="p">)</span>
+</pre></div>
+</span></div></div><div class="unit"><p>closed separator: ['goal', 'left', 'right', 'start']
+omitted successor: separator is not closed: 'left' -&gt; 'goal' leaves the subset</p>
+</div><div class="unit"><p>Why does closure prove unreachability? Start at any vertex in the set. The
+first edge of a legal path stays inside the set, so the second vertex is inside,
+and so on. Induction on the path length puts every vertex of the path inside the
+set. The target is outside, so no path ends there. <code>separates</code> enforces
+membership of the start, non-membership of the target and closure. The exported
+target records the separator and one checked membership or closure row for each
+finite premise.</p>
+</div><div class="unit"><h2 id="export-evidence-that-binds-the-claim">Export evidence that binds the claim<a class="anchor" href="#export-evidence-that-binds-the-claim">#</a></h2>
+</div><div class="unit"><p><code>export</code> builds a portable proof and refuses to write it unless the released
+Rust checker verifies the exact bytes with zero custom axioms. <code>verify</code> rebuilds
+the expected target from this graph, this query and this claimed witness before
+replaying. That is why a self-consistent fingerprint alone cannot pass: the
+target also contains a direction tag and the ground rows for every path step or
+closure edge.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="n">reachable_file</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"reachable.logos"</span><span class="p">)</span>
+<span class="n">unreachable_file</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"unreachable.logos"</span><span class="p">)</span>
+<span class="n">graph</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">goal</span><span class="p">,</span> <span class="n">reachable_file</span><span class="p">)</span>
+<span class="n">graph</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">island</span><span class="p">,</span> <span class="n">unreachable_file</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"reachable verified:"</span><span class="p">,</span> <span class="n">graph</span><span class="o">.</span><span class="n">verify</span><span class="p">(</span><span class="n">goal</span><span class="p">,</span> <span class="n">reachable_file</span><span class="p">)</span><span class="o">.</span><span class="n">artifact_sha256</span><span class="p">[:</span><span class="mi">16</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"unreachable verified:"</span><span class="p">,</span> <span class="n">graph</span><span class="o">.</span><span class="n">verify</span><span class="p">(</span><span class="n">island</span><span class="p">,</span> <span class="n">unreachable_file</span><span class="p">)</span><span class="o">.</span><span class="n">artifact_sha256</span><span class="p">[:</span><span class="mi">16</span><span class="p">])</span>
+</pre></div>
+</span></div></div><div class="unit"><p>reachable verified: 1f3be31a099211d0
+unreachable verified: fbbec9a927594cca</p>
+</div><div class="unit"><p>Replay either file without Python or the module:</p>
+</div><div class="unit"><div class="codeblock" data-lang="text"><span class="code-src"><div class="hl"><pre><span></span>$ logos check --strict reachable.logos
+Verified with 0 custom axioms
+$ logos check --strict unreachable.logos
+Verified with 0 custom axioms
+</pre></div>
+</span></div></div><div class="unit"><p>The statement is a conjunction. The first row is the SHA-256 fingerprint of the
+ordered universe, edge table, order (when present), direction, source, target
+and witness. The second is a direction tag. The remaining rows are finite-table
+obligations computed in Python and checked by Rust: endpoint equalities, actual
+edge-membership disjunctions, source membership, target exclusion and a closure
+implication for every declared edge. Rust checks each ground proposition in
+turn. It does not rerun the search or compare shortest paths.</p>
+</div><div class="unit"><p>A changed graph, a changed source or target, a path instead of a separator, or
+a different separator produces a different target, so <code>verify</code> rejects the old
+file before the Rust checker sees it.</p>
+</div><div class="unit"><h2 id="the-order-invariant-checked-once">The order invariant, checked once<a class="anchor" href="#the-order-invariant-checked-once">#</a></h2>
+</div><div class="unit"><p>The chapter graph is not acyclic: <code>loop</code> has a self-edge. Its ranks therefore
+cannot strictly increase along every edge, and <code>order_increases</code> returns
+<code>False</code>. Remove that one edge and the ranks do increase. <code>path_order_lemma</code>
+composes two increasing edges with the existing <code>lt_trans</code> law; its proof
+function <code>prove_path_order_lemma</code> uses no graph-specific rule.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">logos.domains.graphs</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_all</span><span class="p">,</span> <span class="n">path_order_lemma</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">examples.graph_reachability</span><span class="w"> </span><span class="kn">import</span> <span class="n">ordered_graph</span>
+
+<span class="nb">print</span><span class="p">(</span><span class="s2">"all edges raise the rank:"</span><span class="p">,</span> <span class="n">graph</span><span class="o">.</span><span class="n">order_increases</span><span class="p">())</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"without the loop:"</span><span class="p">,</span> <span class="n">ordered_graph</span><span class="p">()</span><span class="o">.</span><span class="n">order_increases</span><span class="p">())</span>
+<span class="n">check_all</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"path_order_lemma:"</span><span class="p">,</span> <span class="n">path_order_lemma</span><span class="o">.</span><span class="n">certified</span><span class="p">)</span>
+<span class="n">path_order_lemma</span><span class="o">.</span><span class="n">check</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"uses zero custom axioms:"</span><span class="p">,</span> <span class="s2">"Uses zero custom axioms."</span> <span class="ow">in</span> <span class="n">path_order_lemma</span><span class="o">.</span><span class="n">inspect</span><span class="p">())</span>
+</pre></div>
+</span></div></div><div class="unit"><p>all edges raise the rank: False
+without the loop: True
+path_order_lemma: True
+uses zero custom axioms: True</p>
+</div><div class="unit"><p>The old finite-graph chapter proved <code>edge(u, v) =&gt; u &lt; v</code> by a case split over
+its table and then applied <code>lt_trans</code> to a two-edge path. Here the per-edge
+check is data (<code>order_increases</code>), and the composition is the same checked
+order law. Repeating the lemma along a longer path is the usual induction.
+General cycle theory and temporal liveness are a later milestone; this module
+only decides finite reachability.</p>
+</div><div class="unit"><h2 id="a-mutation-that-opens-a-route">A mutation that opens a route<a class="anchor" href="#a-mutation-that-opens-a-route">#</a></h2>
+</div><div class="unit"><p>Add the edge <code>start -&gt; island</code>. The old separator is no longer closed, the old
+certificate no longer matches, and the search now finds a path.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="n">mutant</span> <span class="o">=</span> <span class="n">example_graph</span><span class="p">(</span><span class="n">route_to_island</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">opened</span> <span class="o">=</span> <span class="n">mutant</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">START</span><span class="p">,</span> <span class="n">ISLAND</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"mutant path:"</span><span class="p">,</span> <span class="s2">" -&gt; "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">opened</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">vertices</span><span class="p">))</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">mutant</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">island</span><span class="p">,</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"stale-island.logos"</span><span class="p">))</span>
+<span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"old separator rejected:"</span><span class="p">,</span> <span class="n">error</span><span class="p">)</span>
+</pre></div>
+</span></div></div><div class="unit"><p>mutant path: start -&gt; island
+old separator rejected: separator is not closed: 'start' -&gt; 'island' leaves the subset</p>
+</div><div class="unit"><p>The failure is not a theorem about the island. It is the closure check finding
+the edge <code>start -&gt; island</code> and noticing that <code>island</code> is outside the old set.
+The mutated graph needs a different answer, and the search supplies it.</p>
+</div><div class="unit"><h2 id="when-a-step-fails">When a step fails<a class="anchor" href="#when-a-step-fails">#</a></h2>
+</div><div class="unit"><p>An omitted successor is the most common mistake. Suppose you keep
+<code>{start, left, right}</code> and forget that both branches reach <code>goal</code>. The closure
+obligation for <code>left -&gt; goal</code> has a true membership premise and an outside
+successor. <code>export</code> raises before writing anything.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">logos.domains.graphs</span><span class="w"> </span><span class="kn">import</span> <span class="n">Reachability</span>
+
+<span class="n">bad</span> <span class="o">=</span> <span class="n">Reachability</span><span class="p">(</span>
+    <span class="n">START</span><span class="p">,</span> <span class="n">ISLAND</span><span class="p">,</span> <span class="n">separator</span><span class="o">=</span><span class="nb">frozenset</span><span class="p">({</span><span class="s2">"start"</span><span class="p">,</span> <span class="s2">"left"</span><span class="p">,</span> <span class="s2">"right"</span><span class="p">})</span>
+<span class="p">)</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">graph</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">bad</span><span class="p">,</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"not-closed.logos"</span><span class="p">))</span>
+<span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"closure failure:"</span><span class="p">,</span> <span class="n">error</span><span class="p">)</span>
+</pre></div>
+</span></div></div><div class="unit"><p>closure failure: separator is not closed: 'left' -&gt; 'goal' leaves the subset</p>
+</div><div class="unit"><p>A malformed path fails for a different reason: <code>replay</code> names the first step or
+endpoint that disagrees with the claim. A stale file fails at <code>verify</code> because
+the target no longer matches. None of these failures proves the negation of the
+claim; each says that this evidence does not establish this claim.</p>
+</div><div class="unit"><h2 id="what-the-certificate-binds-and-what-it-does-not">What the certificate binds, and what it does not<a class="anchor" href="#what-the-certificate-binds-and-what-it-does-not">#</a></h2>
+</div><div class="unit"><p>The certificate binds one finite graph, one ordered vertex list, one source, one
+target, one direction and one witness. It does not bind a drawing, a database or
+a program that generated the edge table. The separator argument is a statement
+about the finite model; it is not a statement that a real system cannot reach a
+state. The search is a Python BFS, not a proof search. Its result becomes
+trusted only after <code>export</code> verifies the portable bytes.</p>
+</div><div class="unit"><h2 id="exit-exercise">Exit exercise<a class="anchor" href="#exit-exercise">#</a></h2>
+</div><div class="unit"><p>On this graph, which vertices are reachable from <code>a</code>?</p>
+</div><div class="unit"><div class="codeblock" data-lang="text"><span class="code-src"><div class="hl"><pre><span></span>a -&gt; b -&gt; c -&gt; b
+d
+</pre></div>
+</span></div></div><div class="unit"><ol>
+<li>Write a path from <code>a</code> to <code>c</code>, and a closed separator for <code>d</code>.</li>
+<li>Explain why <code>c</code> cannot appear in a separator for <code>d</code> if <code>a</code> and <code>b</code> are in
+it.</li>
+<li>Remove the edge <code>c -&gt; b</code> and rank the four vertices so every remaining edge
+increases. Which of your two answers changes?</li>
+</ol>
+</div><div class="unit"><p>Fill in the declarations and check both witnesses. The solution builds the same
+graph and a fresh ordered variant.</p>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">logos.domains.graphs</span><span class="w"> </span><span class="kn">import</span> <span class="n">DirectedGraph</span>
+
+<span class="n">exercise</span> <span class="o">=</span> <span class="n">DirectedGraph</span><span class="p">((</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">,</span> <span class="s2">"d"</span><span class="p">),</span> <span class="p">[])</span>
+<span class="c1"># Add the edges, ask explain for c and d, and replay both answers.</span>
+</pre></div>
+</span></div></div><div class="unit"><h2 id="instructor-solution">Instructor solution<a class="anchor" href="#instructor-solution">#</a></h2>
+</div><div class="unit"><div class="codeblock" data-lang="python"><span class="code-src"><div class="hl"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">logos.domains.graphs</span><span class="w"> </span><span class="kn">import</span> <span class="n">DirectedGraph</span>
+
+<span class="n">exercise</span> <span class="o">=</span> <span class="n">DirectedGraph</span><span class="p">(</span>
+    <span class="p">(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">,</span> <span class="s2">"d"</span><span class="p">),</span>
+    <span class="p">[(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"b"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"c"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">)],</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"a to c:"</span><span class="p">,</span> <span class="s2">" -&gt; "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">exercise</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">)</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">vertices</span><span class="p">))</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"a to d separator:"</span><span class="p">,</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">exercise</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"d"</span><span class="p">)</span><span class="o">.</span><span class="n">separator</span><span class="p">))</span>
+<span class="n">ranked</span> <span class="o">=</span> <span class="n">DirectedGraph</span><span class="p">(</span>
+    <span class="p">(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">,</span> <span class="s2">"d"</span><span class="p">),</span>
+    <span class="p">[(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"b"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">)],</span>
+    <span class="n">order</span><span class="o">=</span><span class="p">{</span><span class="s2">"a"</span><span class="p">:</span> <span class="mi">0</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">:</span> <span class="mi">2</span><span class="p">,</span> <span class="s2">"d"</span><span class="p">:</span> <span class="mi">0</span><span class="p">},</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"ranked edges increase:"</span><span class="p">,</span> <span class="n">ranked</span><span class="o">.</span><span class="n">order_increases</span><span class="p">())</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"a to d still unreachable:"</span><span class="p">,</span> <span class="n">ranked</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"d"</span><span class="p">)</span><span class="o">.</span><span class="n">path</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">)</span>
+</pre></div>
+</span></div></div><div class="unit"><p>a to c: a -&gt; b -&gt; c
+a to d separator: ['a', 'b', 'c']
+ranked edges increase: True
+a to d still unreachable: True</p>
+</div><div class="unit"><p>The separator for <code>d</code> contains exactly the vertices reachable from <code>a</code>. Once
+<code>c</code> is reachable it must be in the set, and closure then keeps <code>b</code> there too.
+Deleting <code>c -&gt; b</code> leaves the reachable set <code>{a, b, c}</code> and does not open a route
+to <code>d</code>; the ranks only show that this acyclic version has no cycle.</p>
+</div></section>
+<footer class="page-foot"><span>Last updated 2026-12-03 · <a class="edit" href="https://github.com/gia-uh/logos/edit/HEAD/book/chapters/13c-reachability.md">Edit this page</a></span></footer>
+<nav class="pager"><a rel="prev" href="will-the-request-be-acknowledged.html">← Will the Request Be Acknowledged?</a><a rel="next" href="extend-the-checked-language-with-a-domain.html">Extend the Checked Language with a Domain →</a></nav>
+</main>
+<aside class="outline"><p>On this page</p><ul><li class="h2"><a href="#choose-the-two-witnesses-before-the-code">Choose the two witnesses before the code</a></li><li class="h2"><a href="#the-graph-is-an-explicit-table">The graph is an explicit table</a></li><li class="h2"><a href="#the-search-returns-a-witness">The search returns a witness</a></li><li class="h2"><a href="#an-unreachable-answer-is-a-closed-set">An unreachable answer is a closed set</a></li><li class="h2"><a href="#export-evidence-that-binds-the-claim">Export evidence that binds the claim</a></li><li class="h2"><a href="#the-order-invariant-checked-once">The order invariant, checked once</a></li><li class="h2"><a href="#a-mutation-that-opens-a-route">A mutation that opens a route</a></li><li class="h2"><a href="#when-a-step-fails">When a step fails</a></li><li class="h2"><a href="#what-the-certificate-binds-and-what-it-does-not">What the certificate binds, and what it does not</a></li><li class="h2"><a href="#exit-exercise">Exit exercise</a></li><li class="h2"><a href="#instructor-solution">Instructor solution</a></li></ul></aside>
+</div>
+</body>
+</html>
