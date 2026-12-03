@@ -83,6 +83,98 @@ print("artifact:", compose.receipt.artifact_sha256[:16])
 
 Look for `checked: True`. That means the theorem's current statement and evidence have a matching receipt from the Rust checker. The checker accepted that the two implications suffice to derive $P \Rightarrow R$ for arbitrary propositions. The displayed digest is a short fingerprint of the checked artifact. Its exact value is incidental to this exercise.
 
+## Replay a native v2 certificate
+
+The Python proof above uses the legacy `logos-proof-v1` format. The same
+installed checker also accepts `logos-proof-v2` certificates. From the
+checkout you installed it from, replay the dependent identity fixture:
+
+```bash
+logos check --strict --json checker/tests/fixtures/foundation/dependent-identity.json
+```
+
+The following block sends the same fixture on standard input. Its JSON is
+included here so the example also runs from an offline copy of the book.
+
+```python {run title="Replay dependent identity"}
+import json
+import subprocess
+
+certificate = r'''
+{
+    "format": "logos-proof-v2",
+    "foundation": "logos-foundation-v1",
+    "declarations": [
+        {
+            "kind": "theorem",
+            "id": "identity",
+            "type": {
+                "tag": "pi",
+                "domain": {
+                    "tag": "universe",
+                    "level": 0
+                },
+                "body": {
+                    "tag": "pi",
+                    "domain": {
+                        "tag": "var",
+                        "index": 0
+                    },
+                    "body": {
+                        "tag": "var",
+                        "index": 1
+                    }
+                }
+            },
+            "body": {
+                "tag": "lambda",
+                "domain": {
+                    "tag": "universe",
+                    "level": 0
+                },
+                "body": {
+                    "tag": "lambda",
+                    "domain": {
+                        "tag": "var",
+                        "index": 0
+                    },
+                    "body": {
+                        "tag": "var",
+                        "index": 0
+                    }
+                }
+            }
+        }
+    ],
+    "target": "identity"
+}
+'''
+result = subprocess.run(
+    ["logos", "check", "--strict", "--json", "-"],
+    input=certificate,
+    text=True,
+    capture_output=True,
+    check=True,
+)
+judgment = json.loads(result.stdout)
+assert judgment["protocol_version"] == 2
+assert judgment["format"] == "logos-proof-v2"
+assert judgment["foundation"] == "logos-foundation-v1"
+assert judgment["status"] == "verified"
+assert judgment["target"] == "identity"
+assert judgment["assumptions"] == []
+assert judgment["unverified_program_ref"] is None
+print("v2 identity: verified with zero assumptions")
+```
+
+The declared type says that for each type `A` in universe 0, the proof
+takes a value of type `A` and returns a value of type `A`. The two
+lambdas bind `A` and then the value. The body returns the nearest bound
+variable, at index 0. Strict success means the checker verified the body
+against the declared type and found no reachable postulates.
+
+See the [command-line reference](extend-the-checked-language-with-a-domain.html#command-line-reference) for inspection, discovery and exit statuses.
+
 ## Exit exercise
 
 1. Predict what happens if the last application gets `given_p` in place of `have_q`. Run that edit, identify what was expected and what was supplied, and restore the original.
