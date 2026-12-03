@@ -74,6 +74,37 @@ logos check --strict compose.logos
 logos inspect --markdown --strict compose.logos > compose.md
 ```
 
+### Replay native foundation evidence
+
+The installed checker dispatches on the artifact's `format`. Existing
+Python domain examples in this book use `logos-proof-v1` and
+`logos-core-v1`. Their receipts and checked readings use the legacy
+protocol. The [native replay in Quick Start](quick-start.html#replay-a-native-v2-certificate)
+uses `logos-proof-v2` and `logos-foundation-v1`.
+
+A v2 certificate supplies explicitly typed terms and an ordered list of
+declarations. The checker validates every declaration in order and checks
+the target theorem's body against its declared type. Definitions unfold
+during conversion. Theorem bodies become opaque after checking. For an
+inductive family the checker derives the eliminator signatures and their
+computation rules from the checked family declaration.
+
+The judgment lists transitively reachable postulates, including those
+reached through opaque proofs, and reports their origins as supplied by the
+certificate. Strict replay requires an empty list. Even declarations
+outside the target's dependency closure have to check. A rejected or
+resource-exhausted v2 check ends with an error in the v2 route.
+
+A v2 theorem can state a verification condition. The judgment certifies that
+the theorem has the reported type under its reported assumptions. A supplied
+`program_ref` is echoed as `unverified_program_ref`. The frontend must
+establish source binding, generate the obligations, and associate the
+judgment with the right source and obligations. The legacy program workflow
+below describes its own source and IR checks.
+
+For the envelope, term tags and limits, see the
+[v2 wire specification](https://github.com/gia-uh/logos/blob/main/checker/foundation/wire-v2.md).
+
 ### Mix manual steps with tactics and domains
 
 A tactic consumes a `Goal` containing a statement and context. It returns a `ProofTerm` or a list of subgoals paired with a function that builds the original proof term from the subgoal proofs. See `logos.goal` and `logos.runner`. An introduction tactic exposes a smaller goal and supplies the builder that wraps its proof in an introduction. `TacticFailed` means the attempt did not produce evidence. The goal may still have a proof.
@@ -631,3 +662,37 @@ The tactic is a certificate builder, not a decision procedure. It closes overlap
 
 After attempting the exercises, compare your argument with the
 [instructor proofs and counterexample tests](https://github.com/gia-uh/logos/blob/main/tests/test_developer_guide.py).
+
+## Command-line reference
+
+Use the installed native `logos` executable to check and inspect portable
+proof artifacts. Use `python -m logos book --help` for the Python package's
+offline reading command.
+
+| Command | Result |
+| --- | --- |
+| `logos check [--json] [--strict] FILE` | Replays the certificate and reports the judgment. |
+| `logos inspect [--json] [--strict] FILE` | Replays and reports the judgment. V1 inspection also shows checked steps and author commentary. |
+| `logos inspect --markdown [--strict] FILE` | Renders a checked v1 reading in Markdown. |
+| `logos commands --json` | Reports the legacy protocol 1 inventory at the top level and the native v2 capabilities under `foundation_v2`. |
+| `logos example [NAME]` | Writes an example in the current directory. Names are `arithmetic`, `dependencies`, `knights-knaves` and `primes`. Omit the name for authorization. |
+| `logos --help`, `logos --version` | Shows usage or the installed checker version. |
+
+Use `-` as `FILE` to read from standard input. The JSON envelope's
+`format` selects the checker. V1 uses protocol 1 and reports
+`custom_axioms`. V2 uses protocol 2 for its judgment and reports
+`target`, `type`, `assumptions` and `unverified_program_ref`. For v2,
+`check` and `inspect` support text and JSON and return the same judgment.
+V2 Markdown inspection is a usage error.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Proof verified under the assumptions in the judgment. With `--strict`, there are no reported custom axioms (v1) or reachable postulates (v2). |
+| 1 | Checking or I/O failed, including invalid data or resource exhaustion. |
+| 2 | Invalid command usage. |
+| 3 | Proof checked, but strict policy denied it. With `--json`, stdout carries a judgment with `status: "policy_denied"`. |
+
+With `--json`, checking and usage errors go to stderr. Read the exit status
+before consuming stdout as a verified judgment. See
+[Quick Start](quick-start.html#replay-a-native-v2-certificate) for a strict
+v2 invocation and its expected result.
