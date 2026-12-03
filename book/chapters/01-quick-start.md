@@ -96,7 +96,7 @@ logos check --strict --json checker/tests/fixtures/foundation/dependent-identity
 The following block sends the same fixture on standard input. Its JSON is
 included here so the example also runs from an offline copy of the book.
 
-```python {run}
+```python {run title="Replay dependent identity"}
 import json
 import subprocess
 
