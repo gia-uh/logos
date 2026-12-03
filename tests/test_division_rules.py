@@ -8,7 +8,7 @@ import pytest
 import logos
 from logos import tactics as t
 from logos.core_laws import law_statement
-from logos.expr import Div, Implies, Le, Lit, Lt, Mul, Var
+from logos.expr import Div, Eq, ForallNode, Implies, Le, Lit, Lt, Mul, Var
 from logos.goal import Goal
 from logos.helpers import structural_eq
 from logos.portable import artifact_bytes, statement_declarations
@@ -77,6 +77,44 @@ def test_the_halve_certificate_verifies_strictly(tmp_path):
     halve_nonnegative.check()
     artifact = tmp_path / "halve.logos"
     logos.export_proof(halve_nonnegative, artifact)
+    result = subprocess.run(
+        [CHECKER, "check", "--strict", str(artifact)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Verified with 0 custom axioms" in result.stdout
+
+@logos.theorem(about=halve)
+def halve_trivially_true(n, flag, *, result):
+    return logos.program_contract(
+        requires=(Lit(0) <= n),
+        ensures=(Lit(0) == Lit(0)),
+        invariant=(Lit(0) <= n),
+        variant=n,
+    )
+
+
+def _contract_body(statement):
+    body = statement
+    while isinstance(body, ForallNode):
+        body = body.body
+    return body
+
+
+@requires_checker
+def test_a_trivial_ensures_keeps_the_call_implication(tmp_path):
+    # The postcondition 0 = 0 must stay behind the equality with the call.
+    # Dropping the implication would assert every result equals halve(n, flag).
+    halve_trivially_true.check()
+    assert halve_trivially_true.certified
+    body = _contract_body(halve_trivially_true.statement)
+    assert isinstance(body, Implies)
+    assert isinstance(body.consequent, Implies)
+    assert structural_eq(body.consequent.consequent, Eq(Lit(0), Lit(0)))
+
+    artifact = tmp_path / "trivial_ensures.logos"
+    logos.export_proof(halve_trivially_true, artifact)
     result = subprocess.run(
         [CHECKER, "check", "--strict", str(artifact)],
         capture_output=True,
