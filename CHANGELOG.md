@@ -1,6 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-03
+
+### Native foundation and book
+
+- Replay reviewed foundation v2 certificates with the standalone checker,
+  including dependent types, equality transport and indexed data. Strict
+  checking reports reachable assumptions. Existing authoring and domain
+  certificates continue to use v1.
+- The English book explains how to replay both formats and interpret their
+  verdicts, including policy denials and invalid certificates.
 
 ### Checker
 
