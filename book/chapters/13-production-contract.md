@@ -48,6 +48,11 @@ obligation. The checker proves that its divisor is nonzero on each path
 that reaches it. It checks indexing in the same pass and carries each
 branch’s assignments into the following statements. At a loop head, use
 the invariant to record the facts needed for safe evaluation of the guard.
+Conditions are evaluated left to right with Python's short-circuit rules.
+
+The derived contract says that if the precondition holds and the result
+equals the call's value, then the postcondition holds. This implication
+also applies to a trivially true postcondition such as `0 == 0`.
 
 Start at the last assignment. What facts at loop exit make each summand of `divisions + (36 * delta // (delta + 38))` non-negative? The first summand needs `divisions >= 0`. For the second, `delta >= 0` gives a non-negative numerator and a denominator of at least 38. We can aim to keep these two lower bounds at every loop head, including the last one when the guard is false.
 
@@ -74,6 +79,9 @@ def adapt_bias_nonnegative(delta, first, numchars, *, result):
 ```
 
 ## The floor-division laws
+
+Literal division follows Python's `//`, including for negative operands.
+For example, `(-7) // 2` is `-4`.
 
 | Checker law | What it gives | Where to use it |
 | --- | --- | --- |

@@ -33,6 +33,9 @@ from logos.domains.number_theory import divides, divides_mul
 factorial = logos.recursor("factorial", 1, lambda n, previous: (n + 1) * previous)
 ```
 
+The base expression must be defined before the recursive function is in
+scope. The step can use the recursive value at the predecessor.
+
 In ordinary notation the equations are
 
 $$0! = 1, \qquad (k + 1)! = (k + 1) \cdot k!.$$
