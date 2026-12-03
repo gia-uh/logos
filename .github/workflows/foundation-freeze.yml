@@ -1,0 +1,40 @@
+name: Trusted foundation freeze
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Open pull request number
+        type: number
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  freeze:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request }}
+      FOUNDATION_OWNER_ID: ${{ vars.FOUNDATION_OWNER_ID }}
+      FOUNDATION_REVIEWER_ID: ${{ vars.FOUNDATION_REVIEWER_ID }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: refs/heads/main
+          fetch-depth: 1
+      - name: Recheck authenticated live reviews from the trusted main policy
+        run: |
+          if [ -n "$PR_NUMBER" ]; then
+            python3 checker/foundation/reconcile.py --pr "$PR_NUMBER"
+          else
+            python3 checker/foundation/reconcile.py
+          fi

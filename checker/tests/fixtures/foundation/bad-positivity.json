@@ -1,0 +1,1 @@
+{"format":"logos-proof-v2","foundation":"logos-foundation-v1","declarations":[{"kind":"inductive","id":"Bad","parameters":[],"indices":[],"sort":0,"constructors":[{"id":"bad","fields":[{"tag":"pi","domain":{"tag":"global","id":"Bad"},"body":{"tag":"global","id":"Bad"}}],"indices":[]}],"eliminators":[]}],"target":"bad"}

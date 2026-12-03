@@ -1,9 +1,10 @@
+mod foundation;
 mod markdown;
 
 use logos_checker::{
     Annotations, Judgment, MAX_ARTIFACT_BYTES, PROTOCOL_VERSION, Step, TraceContext, verify,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     io::{self, Read, Write},
@@ -45,6 +46,7 @@ enum Failure {
     Usage(String),
     Operation(String),
     Policy,
+    Foundation(String),
 }
 
 impl From<io::Error> for Failure {
@@ -58,16 +60,17 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let (code, message) = match error {
+            let (code, protocol, message) = match error {
                 Failure::Policy => return ExitCode::from(3),
-                Failure::Usage(message) => (2, message),
-                Failure::Operation(message) => (1, message),
+                Failure::Foundation(message) => (1, 2, message),
+                Failure::Usage(message) => (2, PROTOCOL_VERSION, message),
+                Failure::Operation(message) => (1, PROTOCOL_VERSION, message),
             };
             if args.iter().any(|arg| arg == "--json") {
                 eprintln!(
                     "{}",
                     serde_json::json!({
-                        "protocol_version": PROTOCOL_VERSION, "status": "error", "error": message,
+                        "protocol_version": protocol, "status": "error", "error": message,
                     })
                 );
             } else {
@@ -160,6 +163,25 @@ fn check_command(args: &[String], inspect: bool) -> Result<(), Failure> {
     input
         .take((MAX_ARTIFACT_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_ARTIFACT_BYTES {
+        return Err(Failure::Operation("artifact byte limit exceeded".into()));
+    }
+    #[derive(Deserialize)]
+    struct Header {
+        format: String,
+    }
+    let header: Header = serde_json::from_slice(&bytes)
+        .map_err(|error| Failure::Operation(format!("malformed artifact envelope: {error}")))?;
+    match header.format.as_str() {
+        foundation::FORMAT => return check_foundation(&bytes, json, markdown, strict),
+        // Compatibility only. The v2 path never invokes the historical checker.
+        logos_checker::FORMAT => {}
+        other => {
+            return Err(Failure::Operation(format!(
+                "unsupported proof format {other:?}"
+            )));
+        }
+    }
     let mut checked = verify(&bytes).map_err(Failure::Operation)?;
     let judgment = &mut checked.judgment;
     let denied = strict && !judgment.custom_axioms.is_empty();
@@ -234,4 +256,41 @@ fn check_command(args: &[String], inspect: bool) -> Result<(), Failure> {
         }
     }
     if denied { Err(Failure::Policy) } else { Ok(()) }
+}
+
+fn check_foundation(bytes: &[u8], json: bool, markdown: bool, strict: bool) -> Result<(), Failure> {
+    if markdown {
+        return Err(Failure::Usage("v2 inspect supports text and JSON".into()));
+    }
+    let judgment = foundation::verify(bytes, strict).map_err(Failure::Foundation)?;
+    let mut out = io::stdout().lock();
+    if json {
+        serde_json::to_writer(&mut out, &judgment)
+            .map_err(|error| Failure::Foundation(error.to_string()))?;
+        writeln!(out)?;
+    } else {
+        writeln!(out, "Foundation  {}", judgment.foundation)?;
+        writeln!(out, "Status      {}", judgment.status)?;
+        writeln!(out, "Target      {:?}", judgment.target)?;
+        let as_json = serde_json::to_value(&judgment)
+            .map_err(|error| Failure::Foundation(error.to_string()))?;
+        writeln!(out, "Type        {}", as_json["type"])?;
+        for assumption in &judgment.assumptions {
+            writeln!(
+                out,
+                "Assumed     {}",
+                serde_json::to_value(assumption)
+                    .map_err(|error| Failure::Foundation(error.to_string()))?
+            )?;
+        }
+        if let Some(label) = &judgment.unverified_program_ref {
+            writeln!(out, "Unverified program reference {label:?}")?;
+        }
+    }
+    out.flush()?;
+    if judgment.status == "policy_denied" {
+        Err(Failure::Policy)
+    } else {
+        Ok(())
+    }
 }

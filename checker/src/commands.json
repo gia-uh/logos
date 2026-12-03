@@ -104,6 +104,15 @@
     "2": "Invalid command or arguments",
     "3": "Valid proof with custom axioms denied by strict policy"
   },
+  "foundation_v2": {
+    "format": "logos-proof-v2",
+    "foundation": "logos-foundation-v1",
+    "protocol_version": 2,
+    "commands": "check and inspect return the same judgment; Markdown is legacy only",
+    "success": "{protocol_version, format, foundation, status, target, type, assumptions, unverified_program_ref}",
+    "assumptions": "Reachable postulates as {id, type, origin}; --strict requires zero",
+    "wire_contract": "https://github.com/gia-uh/logos/blob/main/checker/foundation/wire-v2.md"
+  },
   "proof_format": {
     "encoding": "UTF-8 JSON, unknown fields and tags rejected",
     "bundle": "{format, theory, name?, declarations, functions?, programs?, annotations?, custom_axioms, lemmas, target, proof}",
