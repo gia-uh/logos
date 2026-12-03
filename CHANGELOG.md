@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Checker
+
+- Normalize literal integer division with Python's floor instead of the
+  truncated BigInt quotient, so signed operands agree with `//` in the
+  translated subset. A zero divisor is still refused.
+
 ### Proof compilation
 
 - Persist one compiled Python proof term per eligible authored lemma in the
