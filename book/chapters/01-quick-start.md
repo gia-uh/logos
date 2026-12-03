@@ -173,7 +173,7 @@ lambdas bind `A` and then the value. The body returns the nearest bound
 variable, at index 0. Strict success means the checker verified the body
 against the declared type and found no reachable postulates.
 
-See the [command-line reference](developer-guide.html#command-line-reference) for inspection, discovery and exit statuses.
+See the [command-line reference](extend-the-checked-language-with-a-domain.html#command-line-reference) for inspection, discovery and exit statuses.
 
 ## Exit exercise
 
