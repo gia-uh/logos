@@ -6,6 +6,43 @@ stem: what-can-you-reach
 
 # What Can You Reach?
 
+## Why an edge-closed set contains the whole path
+
+Let a directed graph have any vertex set, let \(S\) be a set of its vertices,
+and take a finite path from \(u\) to \(v\). Assume that each directed edge
+out of \(S\) leads back into \(S\), and that \(u \in S\). Then \(v \in S\).
+A path can repeat vertices. A one-vertex path has zero edges.
+
+Logos represents the relevant part of the graph by a numbered adjacency
+matrix and \(S\) by a membership sequence. A slot with value `1` denotes an
+edge or a member. For a path in any graph, including an infinite one, take the
+finite set of distinct vertices occurring in the path and number them. Keep
+all directed edges between those vertices and intersect \(S\) with the numbered
+vertex set. Every path edge survives and closure is inherited from \(S\).
+Membership at either endpoint has the same meaning before and after numbering.
+
+The theorem takes the adjacency matrix, the membership sequence and the
+nonempty vertex sequence as parameters. It proves membership at any in-range
+endpoint of a prefix. The induction starts at index zero, where membership
+is given. At index \(k + 1\), the path hypothesis supplies the edge from
+\(k\) and the induction hypothesis supplies membership at \(k\). Apply
+closure to that edge and membership. Taking `end = length(path) - 1` gives
+membership of the final vertex.
+
+```python
+from logos import check, export_proof
+from logos.domains.graph_theory import path_membership_transport
+
+check(path_membership_transport)
+export_proof(path_membership_transport, "path-transport.logos")
+```
+
+```bash
+logos check --strict path-transport.logos
+```
+
+## Instance-specific example: a finite reachability query
+
 The graph below has six vertices and five directed edges. Two questions have
 answers of different shapes. Can the start reach the goal? If so, a path is
 enough. Can the start reach the island? If not, a single path cannot show it,
