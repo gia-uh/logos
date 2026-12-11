@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Proof kernel
+
+- Build Python proofs for the twelve v1 core laws `eq_symm`, `lt_trans`,
+  `lt_neq`, `lt_decidable`, `lt_dne`, `not_lt_le`,
+  `eq_of_not_lt_not_lt`, `le_total`, `lt_add_one_le`, `sorted_lower`,
+  `sorted_upper` and `sorted_gap`. Each lemma is closed with explicit
+  quantification, cited through `theorem_ref` and `forall_elim`, and checks
+  strictly with zero custom axioms. No lemma cites a retired law, directly or
+  through a dependency. The authoring route and the Rust branches are
+  unchanged in this stage.
+
 ## [0.2.0] - 2026-12-03
 
 ### Native foundation and book
