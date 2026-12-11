@@ -199,6 +199,26 @@ def test_the_registered_law_keeps_the_original_guarded_type(tmp_path, strict):
     assert receipt["type"] == _original_guarded_type()
 
 
+def test_a_missing_target_is_rejected(tmp_path):
+    declarations = _prelude("div_nonneg")
+    checker = _checker()
+    if not checker:
+        pytest.skip("An installed Logos v2 checker is required")
+    artifact = {
+        "format": "logos-proof-v2",
+        "foundation": "logos-foundation-v1",
+        "declarations": declarations[:-1],
+        "target": "div_nonneg",
+    }
+    result = subprocess.run(
+        [checker, "check", "--json", "-"],
+        input=json.dumps(artifact, separators=(",", ":")),
+        cwd=tmp_path, text=True, capture_output=True, timeout=20,
+    )
+    assert result.returncode != 0
+    assert "unknown target" in (result.stderr or result.stdout)
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_a_changed_conclusion_is_rejected(tmp_path, strict):
     declarations = _prelude("div_nonneg")
