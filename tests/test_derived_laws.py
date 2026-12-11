@@ -14,6 +14,8 @@ import pytest
 
 import logos
 from logos._core_derived import DERIVED_LAWS, _instance, _lemma
+from logos.expr import Var
+from logos.kernel import AxiomRef
 
 CHECKER = shutil.which("logos")
 requires_checker = pytest.mark.skipif(
@@ -100,3 +102,20 @@ def test_a_mutated_derived_statement_is_refused(tmp_path):
     )
     assert checked.returncode != 0
     assert "proof conclusion mismatch" in checked.stderr
+
+@requires_checker
+def test_strict_rejects_a_custom_axiom(tmp_path):
+    x = Var("x", int)
+    invented = logos.axiom(x == x)
+    theorem = logos.Theorem(x == x, name="uses_invented")
+    theorem.proof([lambda goal: AxiomRef(invented)])
+    logos.check(theorem)
+    artifact = tmp_path / "uses_invented.logos"
+    logos.export_proof(theorem, artifact)
+    checked = subprocess.run(
+        [CHECKER, "check", "--strict", str(artifact)],
+        capture_output=True,
+        text=True,
+    )
+    assert checked.returncode != 0
+    assert "custom axioms are forbidden" in checked.stdout + checked.stderr
