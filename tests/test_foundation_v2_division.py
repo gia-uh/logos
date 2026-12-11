@@ -147,6 +147,88 @@ def test_the_weakened_guard_is_refuted_by_minus_one_half(tmp_path):
     _replay(tmp_path, _order_prelude(), target)
 
 
+def test_a_positive_numerator_over_a_negative_divisor_is_negative(tmp_path):
+    empty = _global("Order.empty")
+    mixed = _app("Int.div", _int_literal(1), _int_literal(-2))
+    target = _theorem(
+        "Test.mixedSignCounterexample",
+        _pi(_le_zero(mixed), lambda proof: empty),
+        _lambda(_le_zero(mixed), lambda proof: proof),
+    )
+    _replay(tmp_path, _order_prelude(), target)
+
+
+def _original_guarded_type():
+    """The legacy statement written here, independently of the provider."""
+    zero = _int_literal(0)
+    return _pi(_INT, lambda a: _pi(_INT, lambda b: _pi(
+        _app("Int.le", zero, a), lambda _: _pi(
+            _app("Int.lt", zero, b), lambda _: _app(
+                "Int.le", zero, _app("Int.div", a, b),
+            ),
+        ),
+    )))
+
+
+def _rejects(tmp_path, declarations, target, *, strict):
+    checker = _checker()
+    if not checker:
+        pytest.skip("An installed Logos v2 checker is required")
+    artifact = {
+        "format": "logos-proof-v2",
+        "foundation": "logos-foundation-v1",
+        "declarations": declarations + [target],
+        "target": target["id"],
+    }
+    result = subprocess.run(
+        [checker, "check", "--json", *(["--strict"] if strict else []), "-"],
+        input=json.dumps(artifact, separators=(",", ":")),
+        cwd=tmp_path, text=True, capture_output=True, timeout=20,
+    )
+    assert result.returncode != 0, result.stdout
+    assert "type mismatch" in (result.stderr or result.stdout)
+    return result
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_the_registered_law_keeps_the_original_guarded_type(tmp_path, strict):
+    declarations = _prelude("div_nonneg")
+    target = declarations[-1]
+    receipt = _replay(tmp_path, declarations[:-1], target, strict=strict)
+    # Both guards, in order: 0 <= a, then 0 < b.
+    assert receipt["type"] == _original_guarded_type()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_changed_conclusion_is_rejected(tmp_path, strict):
+    declarations = _prelude("div_nonneg")
+    target = declarations[-1]
+    zero = _int_literal(0)
+    poisoned = dict(target)
+    poisoned["type"] = _pi(_INT, lambda a: _pi(_INT, lambda b: _pi(
+        _app("Int.le", zero, a), lambda _: _pi(
+            _app("Int.lt", zero, b), lambda _: _app(
+                "Int.lt", zero, _app("Int.div", a, b),
+            ),
+        ),
+    )))
+    _rejects(tmp_path, declarations[:-1], poisoned, strict=strict)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_wrong_witness_is_rejected(tmp_path, strict):
+    declarations = _prelude("div_nonneg")
+    target = declarations[-1]
+    poisoned = dict(target)
+    # The body returns the first-guard hypothesis instead of the quotient bound.
+    poisoned["body"] = _lambda(_INT, lambda a: _lambda(_INT, lambda b: _lambda(
+        _le_zero(a), lambda nonnegative: _lambda(
+            _lt_zero(b), lambda _: nonnegative,
+        ),
+    )))
+    _rejects(tmp_path, declarations[:-1], poisoned, strict=strict)
+
+
 @pytest.mark.parametrize("strict", [False, True])
 def test_the_exact_legacy_law_checks(tmp_path, strict):
     declarations = _prelude("div_nonneg")
